@@ -37,6 +37,8 @@ class RequestLine(BaseModel):
 class ReservationRequest(BaseModel):
     cart_id: str = Field(min_length=1)
     lines: list[RequestLine] = Field(min_length=1)
+    customer_x: float = 0.0
+    customer_y: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,8 @@ def _request_hash(payload: ReservationRequest) -> str:
     body = {
         "cart_id": payload.cart_id,
         "lines": [{"sku": line.sku, "qty": line.qty} for line in lines],
+        "customer_x": payload.customer_x,
+        "customer_y": payload.customer_y,
     }
     encoded = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()
@@ -169,7 +173,13 @@ async def _reserve_transaction(
     missing = [line.sku for line in lines if line.sku not in known_skus]
     if missing:
         return StoredResponse(422, {"error": "UNKNOWN_SKU", "skus": missing})
-    selected = plan(lines, stocks, nodes)
+    selected = plan(
+        lines,
+        stocks,
+        nodes,
+        customer_x=payload.customer_x,
+        customer_y=payload.customer_y,
+    )
     if selected is None:
         return _decision_response(
             409,
@@ -194,7 +204,13 @@ async def _reserve_transaction(
             VALUES (%s, %s, %s, 'HELD', now() + (%s * interval '1 second'), %s)
             RETURNING expires_at
             """,
-            (reservation_id, payload.cart_id, idempotency_key, ttl, Jsonb(selected.as_json())),
+            (
+                reservation_id,
+                payload.cart_id,
+                idempotency_key,
+                ttl,
+                Jsonb(selected.as_record(stocks)),
+            ),
         )
         expires_at = (await cursor.fetchone())[0]
         for line in selected.lines:
@@ -247,6 +263,9 @@ async def _reserve_transaction(
             "reservation_id": str(reservation_id),
             "expires_at": expires_at.isoformat(),
             "plan": selected.as_json(),
+            "explanation": selected.explanation.as_json(),
+            "split": selected.split,
+            "proven_optimal": selected.proven_optimal,
         },
         watermark,
         decision_at,
@@ -333,12 +352,16 @@ async def _existing_reservation_response(key: str) -> StoredResponse | None:
                 (str(row[0]),),
             )
             watermark, decision_at, ledger_snapshot, decision_xid = await cursor.fetchone()
+    record = row[2] if isinstance(row[2], dict) else {"plan": row[2]}
     return _decision_response(
         201,
         {
             "reservation_id": str(row[0]),
             "expires_at": row[1].isoformat(),
-            "plan": row[2],
+            "plan": record.get("plan", []),
+            "explanation": record.get("explanation", {}),
+            "split": record.get("split", False),
+            "proven_optimal": record.get("proven_optimal", True),
         },
         int(watermark),
         decision_at.isoformat(),
