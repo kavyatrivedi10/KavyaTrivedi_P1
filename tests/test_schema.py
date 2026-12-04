@@ -23,6 +23,15 @@ def test_counter_check_constraint_rejects_negative_update(db_connection, column:
         )
 
 
+@pytest.mark.parametrize("column", ["initial", "safety"])
+def test_stock_domain_check_constraint_rejects_update(db_connection, column: str) -> None:
+    with pytest.raises(CheckViolation):
+        db_connection.execute(
+            f"UPDATE stock SET {column} = -1 "
+            "WHERE sku = 'sku-1' AND node = 'node-a'"
+        )
+
+
 def test_ledger_trigger_rejects_update_and_delete(db_connection) -> None:
     db_connection.execute(
         "INSERT INTO stock_ledger "
