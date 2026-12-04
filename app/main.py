@@ -5,8 +5,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.reservations import router as reservations_router
+from app.api.checkout import router as checkout_router
 from app.infra.db import close_pool, database_now, open_pool, transaction
-from app.workers.sweeper import run_sweeper
+from app.workers.sweeper import run_sweeper, sweep_once
 
 
 @asynccontextmanager
@@ -26,6 +27,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="Omnichannel Inventory Reservation & Allocation", lifespan=lifespan)
 app.include_router(reservations_router)
+app.include_router(checkout_router)
 
 
 @app.get("/healthz", tags=["health"])
@@ -38,3 +40,12 @@ async def internal_now() -> dict[str, str]:
     async with transaction() as connection:
         current = await database_now(connection)
     return {"now": current.isoformat()}
+
+
+@app.post("/internal/sweep-once", include_in_schema=False)
+async def internal_sweep_once() -> dict[str, int]:
+    if os.getenv("ENABLE_TEST_ENDPOINTS", "0") != "1":
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=404, detail="not found")
+    return {"expired": await sweep_once()}

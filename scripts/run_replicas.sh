@@ -6,7 +6,7 @@ cd "$ROOT_DIR"
 PYTHON_BIN="${PYTHON_BIN:-python}"
 PID_DIR=".run"
 LOG_DIR="logs"
-PORTS=(8001 8002)
+PORTS=(8001 8002 8003)
 
 mkdir -p "$PID_DIR" "$LOG_DIR"
 
@@ -27,9 +27,15 @@ start() {
       continue
     fi
     rm -f "$(pid_file "$port")"
-    REPLICA_ID="replica-$port" "$PYTHON_BIN" -m uvicorn app.main:app \
-      --host 127.0.0.1 --port "$port" --log-level info \
-      >"$LOG_DIR/replica-$port.log" 2>&1 &
+    if [[ "$port" == 8003 ]]; then
+      "$PYTHON_BIN" -m uvicorn harness.mock_payment.server:app \
+        --host 127.0.0.1 --port "$port" --log-level info \
+        >"$LOG_DIR/payment-$port.log" 2>&1 &
+    else
+      REPLICA_ID="replica-$port" "$PYTHON_BIN" -m uvicorn app.main:app \
+        --host 127.0.0.1 --port "$port" --log-level info \
+        >"$LOG_DIR/replica-$port.log" 2>&1 &
+    fi
     echo $! >"$(pid_file "$port")"
     echo "started replica $port pid $(<"$(pid_file "$port")")"
   done
