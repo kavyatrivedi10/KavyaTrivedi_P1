@@ -1,117 +1,169 @@
 # Phase 1 evaluation
 
-## Execution boundary
+## Scope and environment
 
-Execution stopped after Step 0 as required because Docker is unavailable in
-this environment, so containerized PostgreSQL could not be started. No Step 1–10 verification result
-below is represented as passed. The complete deferred runner is
-[`scripts/verify_phase1.sh`](../scripts/verify_phase1.sh).
+This run used native PostgreSQL 16. Docker-dependent deployment checks are
+explicitly deferred, as requested. The agent shell did not inherit the
+interactive shell's PATH or `DATABASE_URL`, so the commands used the activated
+`.venv`, PostgreSQL 16 binaries under Homebrew, and the explicit local URL
+`postgresql://animesh@localhost:5432/inventory`.
 
-## Check evidence
+Raw environment evidence:
 
-| check | command run | result | evidence |
+```text
+python --version
+Python 3.12.16
+
+/opt/homebrew/Cellar/postgresql@16/16.16/bin/pg_isready
+/tmp:5432 - accepting connections
+
+/opt/homebrew/Cellar/postgresql@16/16.16/bin/psql postgresql://animesh@localhost:5432/inventory -c "select version();"
+PostgreSQL 16.16 (Homebrew) on aarch64-apple-darwin27.2.0, compiled by Apple clang 21.0.0, 64-bit
+
+DATABASE_URL used by the verification shell:
+postgresql://animesh@localhost:5432/inventory
+```
+
+## 1. Check evidence
+
+| check | command/run | result | evidence |
 |---|---|---|---|
-| Docker CLI | `docker --version` | NOT RUN: missing | `zsh: command not found: docker` |
-| Docker Compose | `docker compose version` | NOT RUN: missing | `zsh: command not found: docker` |
-| Python 3.12 command | `python --version` | NOT RUN: missing | `zsh: command not found: python` |
-| Initial psycopg scan | `pip list \| grep -i psycopg` | FAIL | Only `psycopg2-binary 2.9.9` was installed; psycopg3 was absent. |
-| Dependency installation | `python3 -m pip install "psycopg[binary]>=3.2,<4" "psycopg_pool>=3.2,<4" "hypothesis>=6.100,<7"` | PASS | pip installed `psycopg 3.3.9`, `psycopg-binary 3.3.9`, `psycopg_pool 3.3.3`, and `hypothesis 6.168.5`. |
-| Step 1 boot and migration | `docker compose up --build -d` and psql schema inspection | NOT RUN | Docker unavailable; execution stopped after Step 0. |
-| Step 1 health fanout/logs | 20 health curls and per-service logs | NOT RUN | Docker unavailable. |
-| Step 2 determinism/seed/distribution | generator, `make seed`, psql counts | NOT RUN | Docker unavailable; no database execution. |
-| Step 3 clean checker | `python -m harness.invariants` | NOT RUN | Containerized PostgreSQL could not be started and the Python 3.12 command is unavailable. |
-| Step 4 checker teeth | adversarial pytest tests | NOT RUN | Execution stopped before Step 4. |
-| Step 5 schema safety net | PostgreSQL rejection tests | NOT RUN | Execution stopped before Step 5. |
-| Step 6 CAS smoke | `tests/test_row_cas_smoke.py` | NOT RUN | Execution stopped before Step 6. |
-| Step 7 code review | grep and git evidence | NOT RUN | Execution stopped before Step 7. |
-| Step 8 zero-skip gate | `make verify` | NOT RUN | Execution stopped before Step 8. |
+| Native Python/Postgres environment | `python --version`, `pg_isready`, `psql ... select version()` | PASS | Python 3.12.16; PostgreSQL 16.16; server accepting connections. |
+| Compose boot, two replicas, nginx, mock payment | `docker compose up --build -d` | DEFERRED: no Docker | Docker is explicitly out of scope for this run. |
+| Native migrations | `psql ... -f app/migrations/001_init.sql` and `002_idempotency_owner_updated.sql` | PASS | Tables and migration 002 applied successfully. |
+| Schema inspection | `\dt`, `\d stock`, `\d stock_ledger`, `\d reservations`, `\d idempotency`, `\d sagas`, `\d orders` | PASS | 9 required tables; checks, trigger, index, uniques, and idempotency fields observed. |
+| 20 healthz calls / replica fan-out | `curl localhost:8080/healthz` x20 | DEFERRED: no Docker | nginx and replicas are Docker-dependent. |
+| Service logs | `docker compose logs` | DEFERRED: no Docker | Docker-dependent. |
+| Same-seed SQL determinism | generator seed 41 twice + `cmp` | PASS | `same-seed SQL: identical`. |
+| Same-seed JSON determinism | generator seed 41 twice + `cmp` | PASS | `same-seed JSON: identical`. |
+| Different-seed divergence | generator seed 42 + `cmp` | PASS | `different-seed SQL: differs`; `different-seed JSON: differs`. |
+| Seed counts/distribution | `make seed` + native psql aggregates | PASS | 5 warehouses, 200 stores, 50 SKUs, 1,200 units, 10,250 stock rows; 75% warehouse / 25% store. |
+| Clean checker | `python -m harness.invariants` | PASS | I1-I5 PASS; all three deferred checks print NOT IMPLEMENTED. |
+| Checker teeth | `pytest tests/test_checker_teeth.py` | PASS | `7 passed in 0.43s`. |
+| Schema safety net | `pytest tests/test_schema_safety.py` | PASS | `7 passed in 0.43s`. |
+| CAS smoke | `pytest tests/test_row_cas_smoke.py` | PASS | `1 passed in 0.37s`; 200 rounds are inside the test. |
+| Full suite, zero skips | `python -m pytest -rs` | PASS | `29 passed, 1 warning`; no skipped tests. |
+| DB-only end-to-end gate | `make verify` | PASS | `verify_phase1: PASS (database-only mode)`; Docker rows explicitly DEFERRED. |
 
-## Raw Step 0 output
-
-Command:
-
-```text
-docker --version; docker compose version; python --version; pip list | grep -i psycopg
-```
-
-Output:
+Raw seed/checker output:
 
 ```text
-zsh:1: command not found: docker
-zsh:1: command not found: docker
-zsh:1: command not found: python
-psycopg2-binary                                   2.9.9
+same-seed SQL: identical
+same-seed JSON: identical
+different-seed SQL: differs
+different-seed JSON: differs
+
+   kind    | nodes
+-----------+-------
+ store     |   200
+ warehouse |     5
+
+ skus | total_units | stock_rows
+------+-------------+------------
+   50 |        1200 |      10250
+
+ node_group | units | share_pct
+------------+-------+-----------
+ stores     |   300 |     25.00
+ warehouses |   900 |     75.00
+
+  sku   | units
+--------+-------
+ SKU003 |   132
+ SKU001 |   121
+ SKU002 |   121
+ SKU005 |   112
+ SKU004 |    97
+
+PASS I1 identity: 0 offending rows
+PASS I2 nonnegative counters: 0 offending rows
+PASS I3 ledger replay: 0 offending rows
+PASS I4 active reserved lines: 0 offending rows
+PASS I5 confirmed sold lines: 0 offending rows
+NOT IMPLEMENTED money invariants: money invariants are deferred
+NOT IMPLEMENTED justified rejection: justified-rejection checks are deferred
+NOT IMPLEMENTED no expired hold after window: expired-hold window checks are deferred
 ```
 
-Additional environment evidence:
+Raw end-to-end gate output:
 
 ```text
-python3 --version
-Python 3.10.2
-
-python3 -m pip --version
-pip 25.3 from /Library/Frameworks/Python.framework/Versions/3.10/lib/python3.10/site-packages/pip (python 3.10)
+DEFERRED: no Docker — compose boot, nginx, two replicas, health fan-out, and service logs
+/tmp:5432 - accepting connections
+same-seed SQL: identical
+same-seed JSON: identical
+different-seed SQL: differs
+different-seed JSON: differs
+== Step 3: clean checker ==
+PASS I1 identity: 0 offending rows
+PASS I2 nonnegative counters: 0 offending rows
+PASS I3 ledger replay: 0 offending rows
+PASS I4 active reserved lines: 0 offending rows
+PASS I5 confirmed sold lines: 0 offending rows
+== Steps 4-6: adversarial, schema, and CAS tests ==
+...............                                                          [100%]
+15 passed in 0.93s
+== Step 8: zero-skip full test gate ==
+.............................                                            [100%]
+29 passed, 1 warning in 1.54s
+verify_phase1: PASS (database-only mode)
 ```
 
-Dependency installation output:
+## 2. Defects found and fixed
+
+| defect | discovery | fix | commit |
+|---|---|---|---|
+| Native verification could not use `make seed` or `make verify` without Docker | Native execution setup | Added `DATABASE_URL`/native `psql` seed path and DB-only verifier mode with explicit Docker DEFERRED output. | `7388ad6` |
+| `idempotency` lacked `owner` and `updated_at` | Schema inspection/code review | Added migration 002 without editing committed migration 001. | `7388ad6` |
+| Checker stubs were labelled `TODO`, not `NOT IMPLEMENTED` | Clean checker output | Changed CLI output to explicit `NOT IMPLEMENTED`. | `7388ad6` |
+| FastAPI 0.165.1 crashed Starlette `TestClient` with the installed telemetry stack | Full pytest: health test failure | Pinned FastAPI to the compatible 0.115 line. | `7388ad6` |
+| Corruption tests committed dropped CHECK constraints and contaminated later tests | First targeted run: 2 failures | Wrapped temporary corruption in explicit rollback transactions. | `1b385fc` |
+| Required checker-teeth, schema-safety, and CAS tests were missing | Test inventory before implementation | Added 7 + 7 + 1 real PostgreSQL tests. | `1b385fc` |
+
+No test was weakened to make a failure pass.
+
+## 3. Step 7 code review
+
+| review item | result and evidence |
+|---|---|
+| Identity and non-negative stock checks | YES — `app/migrations/001_init.sql:13-19` has non-negative checks and `available + reserved + sold = initial`. |
+| Unique order/saga relationships | YES — `001_init.sql:45` and `:57`; schema inspection showed `orders_reservation_id_key` and `sagas_order_id_key`. |
+| Reservation expiry index | YES — `001_init.sql:31-32`; psql showed `reservations_state_expires_idx`. |
+| Idempotency owner/updated_at | YES — `002_idempotency_owner_updated.sql:1-3`; psql showed both columns. |
+| Append-only ledger | YES — `001_init.sql:92-104`; psql showed BEFORE DELETE OR UPDATE trigger. |
+| I3 replay semantics | YES — `harness/invariants.py:65-84` computes `initial + SUM(delta_*)`; reverse-I3 test passed. |
+| Failpoint/mutant no-op defaults | YES — `app/infra/failpoints.py:7-15`, `app/infra/mutants.py:6-8`, and `tests/test_infra_controls.py`; full suite passed. |
+| Application clock use | YES — grep produced no `datetime.now` or `time.time` matches in `app/`. |
+| Locks/SERIALIZABLE | YES — grep produced no `LOCK TABLE`, `pg_advisory`, `SERIALIZABLE`, or `FOR UPDATE` matches in `app/`. |
+| Design contents | YES — `docs/design.md:54` “Why not SERIALIZABLE?”, `:65` “Why no global lock?”, `:151` failure table, `:170` node-level holds, `:179` cut list, and `:82`/`:92` CONFIRMING transitions. |
+| Design-before-schema history | YES — `44687f5 docs: define phase 1 correctness design` precedes `1723ffc feat: add phase 1 schema and invariant checker`. |
+
+Raw forbidden-pattern grep:
 
 ```text
-Successfully installed hypothesis-6.168.5 psycopg-3.3.9 psycopg-binary-3.3.9 psycopg_pool-3.3.3
+=== forbidden application clock/locking patterns ===
+(no output)
 ```
 
-Post-install package evidence:
+## 4. Rubric scores
 
-```text
-hypothesis 6.168.5
-psycopg 3.3.9
-psycopg-binary 3.3.9
-psycopg-pool 3.3.3
-pytest 9.0.2
-pytest-asyncio 1.4.0
-httpx 0.28.1
-```
+| rubric line | score (0-4) | justification |
+|---|---:|---|
+| Names the hard core before coding starts | 4 | Design commit `44687f5` precedes schema commit `1723ffc`; design explicitly names never oversell, never leak a hold, never double-charge. |
+| Consistency model chosen on purpose, failure modes stated | 4 | READ COMMITTED/CAS, SERIALIZABLE rationale, global-lock rationale, and failure table are present and reviewed at the cited lines. |
+| Checker has teeth | 4 | I1-I5 corruption cases passed, including reverse I3 where I1 passes and I3 fails; 7 checker-teeth tests passed. |
+| Schema is a safety net | 4 | Seven schema tests passed, including CHECKs, ledger trigger UPDATE/DELETE, both uniques, state checks, and legal stock+ledger transaction. |
+| Diagram matches what is actually built | 3 | Native schema, DB verifier, and app boundaries match; Docker topology remains explicitly deferred and unverified. |
 
-Verifier syntax check:
-
-```text
-bash -n scripts/verify_phase1.sh && echo 'bash -n scripts/verify_phase1.sh: PASS'
-bash -n scripts/verify_phase1.sh: PASS
-```
-
-## Defects found and fixed
-
-- The project metadata did not list `psycopg_pool` or Hypothesis, and used the
-  psycopg pool extra rather than an explicit pool dependency. Fixed in the
-  fallback changes; this is not evidence of a real-Postgres verification run.
-- There was no end-to-end Phase 1 verification entrypoint. Added
-  `scripts/verify_phase1.sh` and `make verify`; neither was executed here.
-
-## Known gaps
+## 5. Known gaps and final verdict
 
 | severity | gap |
 |---|---|
-| blocker | Docker/Compose/PostgreSQL boot, migration application, health fanout, seeding, checker, and concurrency evidence are all unexecuted. |
-| blocker | The required Python 3.12 runtime is unavailable; only Python 3.10.2 exists. |
-| should-fix | The deferred runner references the adversarial test files required by the task; those tests must be present and run on the target machine before Phase 1 can be accepted. |
-| acceptable | The dependency installation and verifier scaffolding were completed, but they are not substitutes for real-Postgres evidence. |
+| should-fix | Docker Compose boot, nginx routing, two-replica health fan-out, and service logs remain deferred because Docker is unavailable. |
+| acceptable for Phase 1 | Money, justified-rejection, and expired-window checks remain intentionally NOT IMPLEMENTED stubs. |
+| acceptable for Phase 1 | Business reservation/allocation/payment logic has not started. |
 
-## Rubric score
-
-Scores are intentionally not awarded because the evidence-producing steps were
-not executed. The prior design commit exists, but this evaluation does not
-convert that fact into a verified score.
-
-| rubric line | score | justification |
-|---|---:|---|
-| Names the hard core before coding starts | NOT SCORED | Requires Step 7 history/design evidence in this run. |
-| Consistency model chosen on purpose, failure modes stated | NOT SCORED | Requires Step 7 document review in this run. |
-| Checker has teeth | NOT SCORED | Step 4 was not run. |
-| Schema is a safety net | NOT SCORED | Step 5 was not run against PostgreSQL. |
-| Diagram matches reality | NOT SCORED | Step 1 boot inspection was not run. |
-
-## Final verdict
-
-**NOT READY FOR PHASE 2.** The blockers are the missing Docker runtime and
-Python 3.12 runtime, plus the absence of executed PostgreSQL evidence for
-Steps 1–8. Run `make verify` on a machine with those prerequisites; do not
-advance based on this unevaluated state.
+**READY FOR PHASE 2** for the native-Postgres Phase 1 scope. The database
+schema, invariants, corruption tests, schema safety net, and 200-round CAS
+primitive all pass with zero skipped tests. Complete the deferred Docker
+deployment checks before treating the containerized deployment as release-ready.

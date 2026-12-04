@@ -10,6 +10,11 @@ its own health endpoint. The async database module creates READ COMMITTED
 transactions and exposes PostgreSQL `now()`; no business operation has been
 implemented yet.
 
+Migration `002_idempotency_owner_updated.sql` adds the idempotency owner and
+updated-at fields without editing the committed initial migration. `make
+verify` supports a native-PostgreSQL DB-only mode; Docker deployment checks are
+reported as deferred when Docker is unavailable.
+
 The deterministic generator writes a seed SQL file and a JSON workload world.
 The v1 checker connects to PostgreSQL and runs I1-I5, printing PASS/FAIL with
 offending-row details. Money, justified-rejection, and expired-window checks
