@@ -1,191 +1,165 @@
-# Phase 1 design: Omnichannel Inventory Reservation & Allocation
+# Omnichannel Inventory Reservation & Allocation
 
-## Phase 1 implemented surface
+## Phase 2 implemented surface
 
-This phase now boots a PostgreSQL 16 schema from
-`app/migrations/001_init.sql`, exposes two identical FastAPI replicas behind
-nginx on port 8080, and includes a health endpoint that returns the serving
-replica id. The `mock-payment` container is a deliberately minimal stub with
-its own health endpoint. The async database module creates READ COMMITTED
-transactions and exposes PostgreSQL `now()`; no business operation has been
-implemented yet.
+Phase 2 adds a pure allocator, `POST/GET/DELETE /reservations`, PostgreSQL
+idempotency, a database-time sweeper, a deterministic async load generator,
+and checker checks I6, I7, and J1. The API is runnable as two identical native
+Uvicorn processes; the Docker/nginx deployment remains the Phase 1 deferred
+boundary in this environment. No checkout, payment, or order saga business
+logic is implemented yet.
 
-Migration `002_idempotency_owner_updated.sql` adds the idempotency owner and
-updated-at fields without editing the committed initial migration. `make
-verify` supports a native-PostgreSQL DB-only mode; Docker deployment checks are
-reported as deferred when Docker is unavailable.
-
-The deterministic generator writes a seed SQL file and a JSON workload world.
-The v1 checker connects to PostgreSQL and runs I1-I5, printing PASS/FAIL with
-offending-row details. Money, justified-rejection, and expired-window checks
-remain explicit TODO stubs.
+```text
+HTTP clients / load harness
+          |
+          +--> replica-8001 (FastAPI + sweeper) --+
+          |                                       |
+          +--> replica-8002 (FastAPI + sweeper) --+--> PostgreSQL 16
+                                                  |
+                         pure allocator <---------+ (snapshot only)
+```
 
 ## 1. Problem and the HARD CORE
 
-This service reserves and allocates inventory across five warehouses and 200
-stores while several identical replicas receive requests concurrently. The
-hard core is the set of properties that must survive races, process crashes,
-retries, paused (zombie) replicas, payment uncertainty, and database
-connection loss:
+The service reserves inventory across five warehouses and 200 stores while
+identical replicas receive requests concurrently. The hard core is plain:
+never oversell, never leak a hold, and never double-charge under concurrency
+and crashes. Phase 2 implements the first two; payment and charging are
+deferred to a later phase.
 
-- never oversell;
-- never leak a hold;
-- never double-charge.
-
-The allocator is **not** the hard core. Allocation is a pure planning problem
-that can be tested independently and can be improved or replaced. Correctness
-comes from PostgreSQL row-level compare-and-set updates, stock ledger writes in
-the same transaction, deterministic payment references, idempotent external
-effects, and fencing epochs for database writes.
+The allocator is **not** the hard core. It is a deterministic, pure planning
+module. Correctness comes from PostgreSQL row-level compare-and-set updates,
+same-transaction stock ledger writes, deterministic state transitions, and
+idempotency at the request boundary.
 
 ## 2. Consistency model
 
-The database runs at READ COMMITTED. Every contended mutation is a single-row
-conditional `UPDATE`: its predicate is evaluated after PostgreSQL waits for the
-latest committed version of that row. A zero-row update means that this actor
-lost the race and must not perform the associated state transition or stock
-change. Multi-row stock mutations acquire rows in sorted `(sku, node)` order.
-
-The service never uses the application clock for an expiry or lease decision;
-comparisons use PostgreSQL `now()`. Each stock mutation updates its stock row
-and appends its `stock_ledger` record in the same transaction. The ledger is
-append-only, with a trigger rejecting UPDATE and DELETE.
+The database uses READ COMMITTED. Every contended mutation is a single-row
+conditional `UPDATE`; PostgreSQL re-evaluates its predicate after waiting for
+the latest committed row. A zero-row update means the actor lost the race.
+Stock rows are touched in sorted `(sku, node)` order. Reservation creation,
+release, and expiry write their stock ledger rows in the same transaction.
 
 ### Why not SERIALIZABLE?
 
-SERIALIZABLE is not the correctness mechanism here. It turns ordinary
-contention into transaction-abort/retry behavior, which complicates sagas and
-external payment effects without replacing the explicit state-machine fences.
-The required single-row compare-and-set predicates already express the exact
-conflict being protected and are re-evaluated under READ COMMITTED. Keeping
-the isolation level at READ COMMITTED makes retries bounded and observable;
-the application never treats a serialization retry as permission to repeat a
-charge.
+SERIALIZABLE would turn ordinary inventory contention into transaction-abort
+and retry behavior without replacing the explicit state fences. It also makes
+it harder to reason about retries around external effects. The row CAS
+predicates state the exact conflict being protected and are sufficient under
+READ COMMITTED, so the service does not use SERIALIZABLE.
 
 ### Why no global lock?
 
-A global or advisory lock would serialize unrelated SKUs and nodes, create a
-single throughput and availability bottleneck, and fail to fence a paused
-replica that still holds stale in-process state. PostgreSQL row versions are
-the coordination point: each actor competes on the specific reservation,
-order, saga, or stock row it is changing. Replicas remain stateless and
-identical.
+A table or advisory global lock would serialize unrelated SKUs and nodes,
+create a throughput bottleneck, and would not fence a paused replica holding
+stale in-process state. PostgreSQL row versions are the only coordination
+point; replicas remain stateless and identical.
 
 ## 3. State machines
 
-`CAS` below means a conditional database update; `TX` means the transition
-and any stock ledger write happen in one transaction.
+`CAS` means a conditional database update. `TX` means the state and stock
+ledger effects commit together.
 
 ### Reservation
 
 ```text
-create (TX) -> HELD --checkout API (CAS)--> CONFIRMING
-                |                              |
-                | sweeper (CAS, now)            | payment/recovery (CAS)
-                v                              v
-             EXPIRED                       CONFIRMED
-                                               |
-                                               | release (CAS)
-                                               v
-                                            RELEASED
+create (TX) -> HELD --checkout actor (CAS)--> CONFIRMING
+                |                               |
+                | sweeper (CAS, now)            | payment/recovery actor (CAS)
+                v                               v
+             EXPIRED                         CONFIRMED
+                                                 |
+                                                 | release actor (CAS)
+                                                 v
+                                              RELEASED
 
-CONFIRMING --declined/permanent failure (CAS)--> RELEASED
+CONFIRMING --payment decline/failure actor (CAS)--> RELEASED
 ```
 
-- `HELD -> CONFIRMING`: checkout API only, CAS on `state=HELD` and an
-  unexpired PostgreSQL `now()`; this makes the reservation immune to the
-  sweeper.
-- `HELD -> EXPIRED`: sweeper only, CAS on `state=HELD` and `expires_at <= now()`;
-  the reserved units are returned in the same transaction.
-- `CONFIRMING -> CONFIRMED`: payment/recovery saga only, CAS fenced by saga
-  epoch; the units become sold in the same transaction.
-- `CONFIRMING -> RELEASED`: saga only, CAS after a declined or permanently
-  failed payment; the units are returned in the same transaction.
-- `CONFIRMED -> RELEASED`: reconciliation/manual repair only, and only when a
-  later business rule explicitly permits a compensating return; not used by
-  the normal checkout path.
+- `HELD -> EXPIRED` is sweeper-only, requires `state='HELD'` and
+  `expires_at <= now()`, and releases stock in the same transaction.
+- `HELD -> CONFIRMING` is checkout-only and makes a hold immune to the
+  sweeper. The endpoint is reserved for the next phase.
+- `DELETE /reservations/{id}` performs the HELD-to-RELEASED CAS. Repeated
+  release is idempotent; CONFIRMING and CONFIRMED return 409.
+- CONFIRMING and payment transitions are documented for the saga phase and
+  are not exposed by this phase.
 
 ### Order
 
 ```text
-PENDING --payment success (CAS)-----------------> PAID
-   |                                                |
-   | payment timeout (CAS)                          | allocate (CAS)
-   v                                                v
-PAYMENT_UNKNOWN --late answer (CAS)------------> ALLOCATED
-   |                                                |
-   | decline (CAS)                                  | finalize (CAS)
-   v                                                v
-PAYMENT_DECLINED                                CONFIRMED
-
-PENDING or PAYMENT_UNKNOWN --unrecoverable saga failure (CAS)--> FAILED
+PENDING --payment success (CAS)--> PAID --allocate (CAS)--> ALLOCATED
+   |                                  |                         |
+   | timeout (CAS)                    | failure (CAS)           | finalize (CAS)
+   v                                  v                         v
+PAYMENT_UNKNOWN --late answer--> PAID                    CONFIRMED
+   |
+   +--decline (CAS)--> PAYMENT_DECLINED
+PENDING or PAYMENT_UNKNOWN --unrecoverable failure (CAS)--> FAILED
 ```
 
-- `PENDING -> PAID`, `PENDING -> PAYMENT_UNKNOWN`, and `PENDING ->
-  PAYMENT_DECLINED`: payment step, CAS fenced by the saga epoch.
-- `PAYMENT_UNKNOWN -> PAID` or `PAYMENT_UNKNOWN -> PAYMENT_DECLINED`: recovery
-  worker after the idempotent payment result is known, CAS fenced by the
-  current epoch.
-- `PAID -> ALLOCATED`: allocation worker, CAS; the plan is already represented
-  by node-level reservation lines.
-- `ALLOCATED -> CONFIRMED`: saga finalization, CAS and `TX` with the
-  reservation's `CONFIRMING -> CONFIRMED` transition.
-- Any unrecoverable saga error may CAS to `FAILED`; this path must compensate
-  inventory before exposing a terminal failure.
+Payment and order rows exist in the schema, but their actors belong to the
+next phase.
 
 ### Saga steps
 
 ```text
-CLAIM_RESERVATION --CAS--> CHARGE --external idempotent effect-->
+CLAIM_RESERVATION --CAS--> CHARGE --idempotent external effect-->
 PERSIST_PAYMENT --CAS--> ALLOCATE --CAS--> FINALIZE --CAS--> DONE
        |                         |                         |
        +--timeout--------------> PAYMENT_UNKNOWN           +--failure--> RELEASE
 ```
 
-The saga row is claimed with `FOR UPDATE SKIP LOCKED`, a lease, owner, and an
-incremented epoch. The epoch fences database writes by an old owner. It does
-not fence an external payment provider; the deterministic payment reference
-derived from the saga id and the provider's idempotent `charge()` do that.
-Both replicas run the sweeper, recovery, and reconciler workers.
+The saga claim uses a lease, owner, epoch, attempts, and
+`FOR UPDATE SKIP LOCKED`. Epochs fence database writes only. External effects
+will use a payment reference derived deterministically from the saga id and an
+idempotent `charge()` call.
 
 ## 4. Failure table
 
 | failure | detection | recovery | invariant protected |
 |---|---|---|---|
-| replica crash before saga claim | lease remains absent or expires | another worker claims with `FOR UPDATE SKIP LOCKED` | no work is assumed complete without a committed row change |
-| replica crash after `HELD -> CONFIRMING` | saga/order is still non-terminal | recovery claims the saga and resumes using the same payment ref | a checkout-started hold is not swept or leaked |
-| replica crash during charge | lease expiry; payment may be unknown | recovery calls idempotent `charge()` with the deterministic ref | no double-charge |
-| replica crash after payment success before DB write | order remains `PENDING` or `PAYMENT_UNKNOWN` | recovery asks payment stub by payment ref, then CASes the order | payment result is not lost and stock is not guessed |
-| replica crash during allocation/finalize | stale lease or unfinished saga step | a new epoch retries the guarded CAS/transaction | no partial stock transition or oversell |
-| crash during recovery | recovery lease expires | another worker claims the saga with a higher epoch | at-most-one current DB writer; idempotent external effect |
-| zombie replica paused past lease | lease owner and `lease_until` are stale | another worker claims a higher epoch; stale writes fail epoch predicate | stale worker cannot mutate DB state |
-| clock skew | never trusted for decisions | PostgreSQL `now()` evaluates expiry and leases | consistent expiry and lease behavior |
-| DB connection loss | transaction error/connection health check | retry from the persisted saga step; unknown commit is reconciled by ref/idempotency key | no inferred success from a broken connection |
-| payment timeout | provider call deadline | persist `PAYMENT_UNKNOWN`, extend expiry, and let recovery query by ref | hold remains protected while payment outcome is unknown |
-| late payment answer | answer arrives after timeout | recovery reconciles by deterministic payment ref and current epoch | no double-charge or stale DB write |
-| lost payment reply | local timeout with no response | recovery queries the provider stub by ref | committed provider result is eventually reflected once |
-| duplicate request | idempotency key and request hash | replay stored response; reject same key with a different hash | one reservation/order side effect per request |
-| sweeper-vs-confirm race | zero-row CAS result on one actor | winner's transaction owns the only state transition; loser reloads state | no leaked hold and no confirmed hold being expired |
+| replica crash before reservation commit | client retry or missing committed idempotency row | retry claims the key and reruns the transaction | no partial hold is exposed |
+| replica crash after reservation stock update | transaction rollback or committed DONE response | replay the stored response; ledger and counters were atomic | no half-hold or ledger mismatch |
+| crash during recovery | connection error or expired future worker lease | another worker claims with `SKIP LOCKED` | one current DB writer |
+| zombie replica paused past lease | stale owner/lease | higher epoch fences stale DB writes | stale worker cannot overwrite current state |
+| clock skew | never trusted for expiry | every expiry predicate uses PostgreSQL `now()` | consistent hold windows |
+| DB connection loss | transaction exception or unknown commit | retry by idempotency key and replay/reconcile | no duplicate hold |
+| payment timeout/late answer/lost reply | provider deadline or absent response | keep CONFIRMING/PAYMENT_UNKNOWN and recover by deterministic ref | no double-charge or premature release |
+| duplicate request | primary-key idempotency claim and request hash | replay DONE; reject hash mismatch | one reservation side effect |
+| sweeper-vs-release race | one CAS returns zero rows | winner owns the stock transition; loser reloads state | no leaked or double-released hold |
+| sweeper-vs-confirm race | state CAS result | only HELD may expire; CONFIRMING is immune | no confirmed hold is expired |
 
 ## 5. Critical decision: node-level holds
 
-Holds exist at **node** level, not just SKU level. A reservation line always
-names `(sku, node, qty)`, because the per-node identity is required to make
-the stock invariant and the ledger replayable. The trade-off is intentional:
-the plan may become suboptimal while the cart waits. A later allocator may
-prefer a different plan for a new cart, but it cannot silently move an
-existing hold without an explicit compensating transaction.
+Holds exist at **NODE** level. Every reservation line names `(sku, node,
+qty)`, matching the per-node stock identity and making ledger replay exact.
+The trade-off is that a plan may become suboptimal while the cart waits. The
+existing hold is not silently re-optimised; moving it requires a compensating
+transaction.
 
 ## 6. Cut list
 
-| cut from Phase 1 | risk that remains |
+| cut | risk that remains |
 |---|---|
-| UI | clients must implement cart/checkout interaction and display expiry or payment-unknown states correctly |
-| authentication and authorization | any caller able to reach the API is trusted; tenant/user isolation is not provided |
-| real payment gateway | provider-specific outages, settlement semantics, and fraud handling are not covered by the stub |
-| multi-region deployment | network partitions, regional failover, and cross-region ordering are out of scope |
-| per-line quantity splitting beyond fallback | the initial planner may reject feasible multi-node splits or produce a less optimal plan |
-| plan re-optimisation after hold | an existing cart can wait on a suboptimal node plan until expiry |
-| hot-SKU sharding | one stock row remains a contention hotspot for a very popular SKU/node |
+| UI | clients must display expiry, rejection, and later payment-unknown states |
+| authentication/authorization | any reachable caller is trusted; tenant isolation is absent |
+| real gateway | provider outages, settlement, fraud, and refund semantics are untested |
+| multi-region | partitions and cross-region ordering are out of scope |
+| per-line quantity splitting beyond fallback | the planner may reject a feasible split or be suboptimal |
+| plan re-optimisation after hold | a waiting cart can remain on an inferior node plan |
+| hot-SKU sharding | one `(sku,node)` row can remain a contention hotspot |
 
 ## 7. Decisions
+
+- Idempotency claims are committed separately before the business transaction;
+  the owner writes the final response in the same transaction as reservation
+  effects, and retryable failures delete the claim.
+- Contention retries are bounded at three attempts, then persist a 409
+  response. This keeps an overloaded request from spinning forever.
+- The contention load mode disables release and uses a long TTL so J1 can
+  reconstruct monotone capacity at the recorded database timestamp. Mixed
+  mode still exercises keep/release/retry behavior.
+- I6 is a quiescent-window check with a ten-second grace period. During active
+  load it is explicitly reported as `SKIPPED_NOT_QUIESCENT` rather than
+  silently passing.
