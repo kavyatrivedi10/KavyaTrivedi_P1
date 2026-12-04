@@ -32,7 +32,7 @@ the database-backed checks.
 | TASK G7 deadlock | `test_task_g7_sorted_lock_order_has_no_deadlock` | PASS | `TASK_G7_RESULTS=[201, 201]`; `2 passed in 0.46s` with G5 |
 | TASK G8 allocator/idempotency units | allocator tests and `test_task_g8...` | PASS | `TASK_G8_STATUSES=[201, 201, 422]`; unit tests passed |
 | Exact J1 mixed workload | `harness.load --seed 202 --requests 2200 --concurrency 100 --mode mixed` then checker | PASS | `{"events": 3001, ... "409": 2656}`; `PASS J1 justified rejection: 0 unjustified 409 events` |
-| Mutation end-to-end | `scripts/verify_phase2_mutants.sh` and strengthened lock-order run | PASS | all six mutant checkers exited 1; same-seed healthy controls exited 0; matrix is in `docs/design.md` |
+| Mutation end-to-end | native per-mutant `MUTANTS=...` runs using the scenarios in `scripts/verify_phase2_mutants.sh` | PASS | all six mutant checkers exited 1; same-seed healthy controls exited 0; matrix is in `docs/design.md` |
 | Full zero-skip gate | `make verify` | PASS | `56 passed, 1 warning in 33.18s`; `verify_phase1: PASS (database-only mode)`; no pytest skips |
 
 Raw focused concurrency output:
