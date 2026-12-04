@@ -1,4 +1,12 @@
 from app.infra.mutants import mutant
+from app.infra.failpoints import fp
+
+
+def test_failpoints_are_noops_by_default(monkeypatch) -> None:
+    monkeypatch.delenv("FAILPOINT", raising=False)
+    monkeypatch.delenv("FAILPOINT_MODE", raising=False)
+
+    assert fp("CRASH_BEFORE_COMMIT") is None
 
 
 def test_mutants_are_disabled_by_default(monkeypatch) -> None:

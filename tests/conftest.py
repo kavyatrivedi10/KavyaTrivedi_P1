@@ -6,22 +6,23 @@ import pytest
 
 @pytest.fixture()
 def db_connection():
+    dsn = os.getenv("DATABASE_URL")
+    if not dsn:
+        pytest.skip("DATABASE_URL is unset")
+
     try:
         import psycopg
     except ImportError:
         pytest.skip("psycopg is not installed")
 
-    dsn = os.getenv(
-        "TEST_DATABASE_URL",
-        os.getenv("DATABASE_URL", "postgresql://inventory:inventory@localhost:5432/inventory"),
-    )
     try:
         connection = psycopg.connect(dsn, autocommit=True)
     except psycopg.OperationalError as exc:
         pytest.skip(f"PostgreSQL unavailable: {exc}")
 
-    schema = Path(__file__).parents[1] / "app" / "migrations" / "001_init.sql"
-    connection.execute(schema.read_text(encoding="utf-8"))
+    migrations_dir = Path(__file__).parents[1] / "app" / "migrations"
+    for migration in sorted(migrations_dir.glob("*.sql")):
+        connection.execute(migration.read_text(encoding="utf-8"))
     connection.execute(
         "TRUNCATE saga_events, stock_ledger, idempotency, sagas, orders, "
         "reservation_lines, reservations, stock, nodes RESTART IDENTITY CASCADE"
