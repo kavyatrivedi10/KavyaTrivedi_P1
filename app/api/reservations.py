@@ -25,6 +25,7 @@ from app.infra.mutants import mutant
 router = APIRouter()
 MAX_RESERVATION_ATTEMPTS = 3
 IDEMPOTENCY_WAIT_SECONDS = 10.0
+IDEMPOTENCY_STALE_SECONDS = 15
 
 
 class RequestLine(BaseModel):
@@ -195,6 +196,23 @@ async def _claim_idempotency(key: str, request_hash: str):
             row = await cursor.fetchone()
             if row is None:
                 return "RETRY", None
+            stored_hash, status, _response_code, _response_body, updated_at = row
+            if stored_hash == request_hash and status == "IN_PROGRESS":
+                await cursor.execute(
+                    """
+                    UPDATE idempotency
+                    SET owner = %s, updated_at = now()
+                    WHERE key = %s
+                      AND request_hash = %s
+                      AND status = 'IN_PROGRESS'
+                      AND updated_at < now() - (%s * interval '1 second')
+                      AND updated_at = %s
+                    RETURNING key
+                    """,
+                    (_replica_id(), key, request_hash, IDEMPOTENCY_STALE_SECONDS, updated_at),
+                )
+                if await cursor.fetchone():
+                    return "OWNER", None
             return "EXISTING", row
 
 
