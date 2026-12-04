@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Header, HTTPException, Path
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
 from app.domain.allocator import CartLine, Node, Plan, StockSnapshot, plan
@@ -23,9 +24,9 @@ from app.infra.mutants import mutant
 
 
 router = APIRouter()
-MAX_RESERVATION_ATTEMPTS = 3
+MAX_RESERVATION_ATTEMPTS = 10
 IDEMPOTENCY_WAIT_SECONDS = 10.0
-IDEMPOTENCY_STALE_SECONDS = 15
+IDEMPOTENCY_STALE_SECONDS = 5
 
 
 class RequestLine(BaseModel):
@@ -48,8 +49,16 @@ class ContentionFailure(Exception):
     pass
 
 
+class LostIdempotencyOwnership(Exception):
+    pass
+
+
 def _replica_id() -> str:
     return os.getenv("REPLICA_ID", socket.gethostname())
+
+
+def _owner_token() -> str:
+    return f"{_replica_id()}:{uuid4()}"
 
 
 def _normalized_lines(payload: ReservationRequest) -> list[CartLine]:
@@ -77,6 +86,10 @@ async def _snapshot(connection, skus: list[str]):
         await cursor.execute(
             """
             SELECT s.sku, s.node, s.available, s.safety, n.x, n.y
+                 , (SELECT COALESCE(MAX(id), 0) FROM stock_ledger) AS ledger_watermark
+                 , now() AS decision_at
+                 , pg_current_snapshot()::text AS ledger_snapshot
+                 , pg_current_xact_id() AS decision_xid
             FROM stock AS s
             JOIN nodes AS n ON n.node = s.node
             WHERE s.sku = ANY(%s)
@@ -91,18 +104,81 @@ async def _snapshot(connection, skus: list[str]):
     ]
     nodes = [Node(node=row[1], x=float(row[4]), y=float(row[5])) for row in rows]
     unique_nodes = {node.node: node for node in nodes}
-    return stocks, list(unique_nodes.values()), {sku for sku, *_ in rows}
+    watermark = int(rows[0][6]) if rows else 0
+    decision_at = rows[0][7].isoformat() if rows else None
+    ledger_snapshot = rows[0][8] if rows else None
+    decision_xid = int(rows[0][9]) if rows else None
+    return (
+        stocks,
+        list(unique_nodes.values()),
+        {sku for sku, *_ in rows},
+        watermark,
+        decision_at,
+        ledger_snapshot,
+        decision_xid,
+    )
 
 
-async def _reserve_transaction(connection, payload: ReservationRequest) -> StoredResponse:
+async def _decision_metadata(connection) -> tuple[int, str, str, int]:
+    async with connection.cursor() as cursor:
+        await cursor.execute(
+            "SELECT COALESCE(MAX(id), 0), now(), pg_current_snapshot()::text, pg_current_xact_id() "
+            "FROM stock_ledger"
+        )
+        watermark, decision_at, ledger_snapshot, decision_xid = await cursor.fetchone()
+    return int(watermark), decision_at.isoformat(), ledger_snapshot, int(decision_xid)
+
+
+def _decision_response(
+    status_code: int,
+    body: dict[str, Any],
+    watermark: int,
+    decision_at: str,
+    ledger_snapshot: str,
+    decision_xid: int,
+) -> StoredResponse:
+    return StoredResponse(
+        status_code,
+        {
+            **body,
+            "ledger_watermark": watermark,
+            "decision_at": decision_at,
+            "ledger_snapshot": ledger_snapshot,
+            "decision_xid": decision_xid,
+        },
+    )
+
+
+async def _reserve_transaction(
+    connection,
+    payload: ReservationRequest,
+    idempotency_key: str,
+) -> StoredResponse:
     lines = _normalized_lines(payload)
-    stocks, nodes, known_skus = await _snapshot(connection, [line.sku for line in lines])
+    (
+        stocks,
+        nodes,
+        known_skus,
+        decision_watermark,
+        decision_at,
+        ledger_snapshot,
+        decision_xid,
+    ) = await _snapshot(
+        connection, [line.sku for line in lines]
+    )
     missing = [line.sku for line in lines if line.sku not in known_skus]
     if missing:
         return StoredResponse(422, {"error": "UNKNOWN_SKU", "skus": missing})
     selected = plan(lines, stocks, nodes)
     if selected is None:
-        return StoredResponse(409, {"error": "OUT_OF_STOCK"})
+        return _decision_response(
+            409,
+            {"error": "OUT_OF_STOCK"},
+            decision_watermark,
+            decision_at,
+            ledger_snapshot,
+            decision_xid,
+        )
 
     delay = float(os.getenv("RESERVE_TEST_DELAY_SECONDS", "0"))
     if delay:
@@ -113,11 +189,12 @@ async def _reserve_transaction(connection, payload: ReservationRequest) -> Store
     async with connection.cursor() as cursor:
         await cursor.execute(
             """
-            INSERT INTO reservations (id, cart_id, state, expires_at, plan_json)
-            VALUES (%s, %s, 'HELD', now() + (%s * interval '1 second'), %s)
+            INSERT INTO reservations
+                (id, cart_id, idempotency_key, state, expires_at, plan_json)
+            VALUES (%s, %s, %s, 'HELD', now() + (%s * interval '1 second'), %s)
             RETURNING expires_at
             """,
-            (reservation_id, payload.cart_id, ttl, Jsonb(selected.as_json())),
+            (reservation_id, payload.cart_id, idempotency_key, ttl, Jsonb(selected.as_json())),
         )
         expires_at = (await cursor.fetchone())[0]
         for line in selected.lines:
@@ -163,17 +240,23 @@ async def _reserve_transaction(connection, payload: ReservationRequest) -> Store
                     (line.sku, line.node, -line.qty, line.qty, str(reservation_id)),
                 )
     fp("after_reservation_stock")
-    return StoredResponse(
+    watermark, decision_at, ledger_snapshot, decision_xid = await _decision_metadata(connection)
+    return _decision_response(
         201,
         {
             "reservation_id": str(reservation_id),
             "expires_at": expires_at.isoformat(),
             "plan": selected.as_json(),
         },
+        watermark,
+        decision_at,
+        ledger_snapshot,
+        decision_xid,
     )
 
 
 async def _claim_idempotency(key: str, request_hash: str):
+    owner_token = _owner_token()
     async with transaction() as connection:
         async with connection.cursor() as cursor:
             await cursor.execute(
@@ -184,10 +267,10 @@ async def _claim_idempotency(key: str, request_hash: str):
                 ON CONFLICT (key) DO NOTHING
                 RETURNING key
                 """,
-                (key, request_hash, _replica_id()),
+                (key, request_hash, owner_token),
             )
             if await cursor.fetchone():
-                return "OWNER", None
+                return "OWNER", owner_token
             await cursor.execute(
                 "SELECT request_hash, status, response_code, response_body, updated_at "
                 "FROM idempotency WHERE key = %s",
@@ -209,27 +292,59 @@ async def _claim_idempotency(key: str, request_hash: str):
                       AND updated_at = %s
                     RETURNING key
                     """,
-                    (_replica_id(), key, request_hash, IDEMPOTENCY_STALE_SECONDS, updated_at),
+                    (owner_token, key, request_hash, IDEMPOTENCY_STALE_SECONDS, updated_at),
                 )
                 if await cursor.fetchone():
-                    return "OWNER", None
+                    return "OWNER", owner_token
             return "EXISTING", row
 
 
-async def _mark_idempotency_done(key: str, response: StoredResponse) -> None:
+async def _mark_idempotency_done(key: str, owner_token: str, response: StoredResponse) -> bool:
+    async with transaction() as connection:
+        cursor = await connection.execute(
+            "UPDATE idempotency SET status = 'DONE', response_code = %s, response_body = %s, updated_at = now() "
+            "WHERE key = %s AND status = 'IN_PROGRESS' AND owner = %s",
+            (response.status_code, Jsonb(response.body), key, owner_token),
+        )
+        return cursor.rowcount == 1
+
+
+async def _delete_retryable_idempotency(key: str, owner_token: str) -> None:
     async with transaction() as connection:
         await connection.execute(
-            "UPDATE idempotency SET status = 'DONE', response_code = %s, response_body = %s, updated_at = now() WHERE key = %s",
-            (response.status_code, Jsonb(response.body), key),
+            "DELETE FROM idempotency WHERE key = %s AND status = 'IN_PROGRESS' AND owner = %s",
+            (key, owner_token),
         )
 
 
-async def _delete_retryable_idempotency(key: str) -> None:
+async def _existing_reservation_response(key: str) -> StoredResponse | None:
     async with transaction() as connection:
-        await connection.execute(
-            "DELETE FROM idempotency WHERE key = %s AND status = 'IN_PROGRESS'",
-            (key,),
-        )
+        async with connection.cursor() as cursor:
+            await cursor.execute(
+                "SELECT id, expires_at, plan_json FROM reservations WHERE idempotency_key = %s",
+                (key,),
+            )
+            row = await cursor.fetchone()
+            if row is None:
+                return None
+            await cursor.execute(
+                "SELECT COALESCE(MAX(id), 0), COALESCE(MAX(ts), now()), pg_current_snapshot()::text, pg_current_xact_id() "
+                "FROM stock_ledger WHERE ref_id = %s",
+                (str(row[0]),),
+            )
+            watermark, decision_at, ledger_snapshot, decision_xid = await cursor.fetchone()
+    return _decision_response(
+        201,
+        {
+            "reservation_id": str(row[0]),
+            "expires_at": row[1].isoformat(),
+            "plan": row[2],
+        },
+        int(watermark),
+        decision_at.isoformat(),
+        ledger_snapshot,
+        int(decision_xid),
+    )
 
 
 async def _run_idempotent_reservation(payload: ReservationRequest, key: str) -> StoredResponse:
@@ -238,6 +353,7 @@ async def _run_idempotent_reservation(payload: ReservationRequest, key: str) -> 
     while True:
         ownership, row = await _claim_idempotency(key, request_hash)
         if ownership == "OWNER":
+            owner_token = row
             try:
                 delay = float(os.getenv("IDEMPOTENCY_TEST_DELAY_SECONDS", "0"))
                 if delay:
@@ -245,19 +361,49 @@ async def _run_idempotent_reservation(payload: ReservationRequest, key: str) -> 
                 for _ in range(MAX_RESERVATION_ATTEMPTS):
                     try:
                         async with transaction() as connection:
-                            response = await _reserve_transaction(connection, payload)
-                            await connection.execute(
-                                "UPDATE idempotency SET status = 'DONE', response_code = %s, response_body = %s, updated_at = now() WHERE key = %s",
-                                (response.status_code, Jsonb(response.body), key),
+                            response = await _reserve_transaction(connection, payload, key)
+                            cursor = await connection.execute(
+                                "UPDATE idempotency SET status = 'DONE', response_code = %s, response_body = %s, updated_at = now() "
+                                "WHERE key = %s AND status = 'IN_PROGRESS' AND owner = %s",
+                                (response.status_code, Jsonb(response.body), key, owner_token),
                             )
+                            if cursor.rowcount != 1:
+                                raise LostIdempotencyOwnership
                             return response
                     except ContentionFailure:
                         continue
-                response = StoredResponse(409, {"error": "OUT_OF_STOCK"})
-                await _mark_idempotency_done(key, response)
+                try:
+                    async with transaction() as connection:
+                        response = await _reserve_transaction(connection, payload, key)
+                except ContentionFailure:
+                    response = None
+                if response is None:
+                    async with transaction() as connection:
+                        watermark, decision_at, ledger_snapshot, decision_xid = await _decision_metadata(connection)
+                    response = _decision_response(
+                        409,
+                        {"error": "OUT_OF_STOCK"},
+                        watermark,
+                        decision_at,
+                        ledger_snapshot,
+                        decision_xid,
+                    )
+                if not await _mark_idempotency_done(key, owner_token, response):
+                    raise LostIdempotencyOwnership
                 return response
+            except LostIdempotencyOwnership:
+                deadline = asyncio.get_running_loop().time() + IDEMPOTENCY_WAIT_SECONDS
+                continue
+            except UniqueViolation:
+                response = await _existing_reservation_response(key)
+                if response is not None:
+                    if not await _mark_idempotency_done(key, owner_token, response):
+                        continue
+                    return response
+                await _delete_retryable_idempotency(key, owner_token)
+                continue
             except Exception:
-                await _delete_retryable_idempotency(key)
+                await _delete_retryable_idempotency(key, owner_token)
                 raise
         if ownership == "RETRY":
             continue

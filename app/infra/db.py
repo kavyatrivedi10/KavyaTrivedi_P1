@@ -44,6 +44,12 @@ async def transaction() -> AsyncIterator[AsyncConnection]:
     async with pool.connection() as connection:
         async with connection.transaction():
             await connection.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            lock_timeout_ms = os.getenv("DB_LOCK_TIMEOUT_MS")
+            if lock_timeout_ms:
+                await connection.execute(
+                    "SELECT set_config('lock_timeout', %s, true)",
+                    (f"{lock_timeout_ms}ms",),
+                )
             yield connection
 
 

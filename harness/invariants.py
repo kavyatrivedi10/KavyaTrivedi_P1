@@ -150,6 +150,20 @@ def check_i5_sold_lines(connection: Connection) -> CheckResult:
     return CheckResult("I5 confirmed sold lines", not rows, _details(rows))
 
 
+def check_i8_safety_stock(connection: Connection) -> CheckResult:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT sku, node, available, safety
+            FROM stock
+            WHERE available < safety
+            ORDER BY sku, node
+            """
+        )
+        rows = cursor.fetchall()
+    return CheckResult("I8 safety stock", not rows, _details(rows))
+
+
 def check_i6_expired_held(connection: Connection) -> CheckResult:
     if os.getenv("INVARIANTS_QUIESCENT", "1").lower() not in {"1", "true", "yes"}:
         return CheckResult("I6 expired HELD", None, "SKIPPED_NOT_QUIESCENT")
@@ -226,10 +240,23 @@ def check_j1_justified_rejections(connection: Connection, event_log: str | None 
     failures: list[tuple[Any, ...]] = []
     with connection.cursor() as cursor:
         for event in rejected:
-            timestamp = event.get("db_ts")
+            watermark = event.get("ledger_watermark")
+            decision_at = event.get("decision_at")
+            ledger_snapshot = event.get("ledger_snapshot")
+            decision_xid = event.get("decision_xid")
             lines = event.get("lines", [])
-            if not timestamp or not lines:
-                failures.append((event.get("idempotency_key"), "missing db_ts or lines"))
+            if watermark is None or not decision_at or not ledger_snapshot or decision_xid is None or not lines:
+                failures.append((event.get("idempotency_key"), "missing decision watermark/snapshot metadata or lines"))
+                continue
+            try:
+                watermark = int(watermark)
+            except (TypeError, ValueError):
+                failures.append((event.get("idempotency_key"), "invalid ledger_watermark"))
+                continue
+            try:
+                decision_xid = int(decision_xid)
+            except (TypeError, ValueError):
+                failures.append((event.get("idempotency_key"), "invalid decision_xid"))
                 continue
             quantities: dict[str, int] = {}
             for line in lines:
@@ -238,38 +265,89 @@ def check_j1_justified_rejections(connection: Connection, event_log: str | None 
                 """
                 SELECT s.sku, s.node,
                        s.safety + 0 AS safety,
-                       s.initial + COALESCE(SUM(l.delta_avail) FILTER (WHERE l.ts <= %s), 0) AS available_at
+                       s.initial + COALESCE(SUM(l.delta_avail) FILTER (
+                           WHERE l.id <= %s
+                             AND (pg_visible_in_snapshot(l.ledger_xid, %s::pg_snapshot)
+                                  OR l.ledger_xid = %s::xid8)
+                       ), 0) AS available_at,
+                       COALESCE(MAX(holds.live_qty), 0) AS live_hold_at
                 FROM stock AS s
                 LEFT JOIN stock_ledger AS l ON l.sku = s.sku AND l.node = s.node
+                LEFT JOIN (
+                    SELECT rl.sku, rl.node, SUM(rl.qty) AS live_qty
+                    FROM reservation_lines AS rl
+                    JOIN stock_ledger AS reserve_ledger
+                      ON reserve_ledger.ref_id = rl.res_id::text
+                     AND reserve_ledger.sku = rl.sku
+                     AND reserve_ledger.node = rl.node
+                     AND reserve_ledger.reason = 'RESERVE'
+                     AND reserve_ledger.id <= %s
+                     AND (pg_visible_in_snapshot(reserve_ledger.ledger_xid, %s::pg_snapshot)
+                          OR reserve_ledger.ledger_xid = %s::xid8)
+                    WHERE NOT EXISTS (
+                        SELECT 1
+                        FROM stock_ledger AS terminal_ledger
+                        WHERE terminal_ledger.ref_id = rl.res_id::text
+                          AND terminal_ledger.reason IN ('RELEASE', 'EXPIRE')
+                          AND terminal_ledger.id <= %s
+                          AND (pg_visible_in_snapshot(terminal_ledger.ledger_xid, %s::pg_snapshot)
+                               OR terminal_ledger.ledger_xid = %s::xid8)
+                    )
+                    GROUP BY rl.sku, rl.node
+                ) AS holds ON holds.sku = s.sku AND holds.node = s.node
                 WHERE s.sku = ANY(%s)
                 GROUP BY s.sku, s.node, s.safety, s.initial
                 """,
-                (timestamp, list(quantities)),
+                (
+                    watermark,
+                    ledger_snapshot,
+                    str(decision_xid),
+                    watermark,
+                    ledger_snapshot,
+                    str(decision_xid),
+                    watermark,
+                    ledger_snapshot,
+                    str(decision_xid),
+                    list(quantities),
+                ),
             )
             capacity: dict[str, list[int]] = {}
-            for sku, _node, safety, available_at in cursor.fetchall():
+            for sku, _node, safety, available_at, _live_hold_at in cursor.fetchall():
                 capacity.setdefault(sku, []).append(int(available_at) - int(safety))
             if all(any(cap >= qty for cap in capacity.get(sku, [])) for sku, qty in quantities.items()):
                 failures.append((event.get("idempotency_key"), "cart was satisfiable at DB timestamp"))
     return CheckResult("J1 justified rejection", not failures, _details(failures) if failures else f"0 unjustified 409 events; checked {len(rejected)}")
 
 
+def check_j2_runtime_errors(connection: Connection, event_log: str | None = None) -> CheckResult:
+    del connection
+    event_log_value = event_log or os.getenv("EVENT_LOG")
+    failures: list[tuple[Any, ...]] = []
+    if event_log_value:
+        path = Path(event_log_value)
+        if path.exists():
+            for event in (json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()):
+                status = int(event.get("status", 0))
+                if status >= 500:
+                    failures.append((event.get("idempotency_key"), status, event.get("response")))
+    log_files = [Path(value) for value in os.getenv("WORKER_LOG_FILES", "").split(":") if value]
+    for path in log_files:
+        if not path.exists():
+            continue
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "reservation_sweeper_failed" in line:
+                failures.append((str(path), "sweeper", line[-300:]))
+    if not event_log_value and not log_files:
+        return CheckResult("J2 runtime errors", None, "SKIPPED_NOT_QUIESCENT: event log and worker logs are unset")
+    return CheckResult("J2 runtime errors", not failures, _details(failures) if failures else "0 API or worker runtime errors")
+
+
 def check_money_invariants(_: Connection) -> CheckResult:
     raise NotImplementedError("money invariants are deferred")
 
 
-def check_justified_rejections(_: Connection) -> CheckResult:
-    raise NotImplementedError("justified-rejection checks are deferred")
-
-
-def check_no_expired_hold_after_window(_: Connection) -> CheckResult:
-    raise NotImplementedError("expired-hold window checks are deferred")
-
-
 TODO_CHECKS = (
     ("money invariants", check_money_invariants),
-    ("justified rejection", check_justified_rejections),
-    ("no expired hold after window", check_no_expired_hold_after_window),
 )
 
 
@@ -280,6 +358,7 @@ def run_checks(connection: Connection) -> list[CheckResult]:
         check_i3_ledger_replay(connection),
         check_i4_reserved_lines(connection),
         check_i5_sold_lines(connection),
+        check_i8_safety_stock(connection),
     ]
 
 
@@ -288,6 +367,7 @@ def run_all_checks(connection: Connection, event_log: str | None = None) -> list
         check_i6_expired_held(connection),
         check_i7_reservation_ledger(connection),
         check_j1_justified_rejections(connection, event_log),
+        check_j2_runtime_errors(connection, event_log),
     ]
 
 

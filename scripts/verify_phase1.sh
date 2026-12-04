@@ -75,8 +75,9 @@ else
 fi
 
 echo "== Step 1: migrations and schema =="
-run_psql -v ON_ERROR_STOP=1 -f app/migrations/001_init.sql
-run_psql -v ON_ERROR_STOP=1 -f app/migrations/002_idempotency_owner_updated.sql
+for migration in app/migrations/*.sql; do
+  run_psql -v ON_ERROR_STOP=1 -f "$migration"
+done
 run_psql -c '\dt'
 for table in stock stock_ledger reservations idempotency sagas orders; do
   run_psql -c "\\d $table"
