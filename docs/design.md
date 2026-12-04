@@ -211,3 +211,95 @@ control used the same seed and exited 0; the mutant checker exited 1.
 lock already prevents a competing actor from changing the selected row before
 the update. Its hook and source-level test remain present; the split-transaction
 scenario is the end-to-end stale-selection test.
+
+## Phase 3 implementation boundary
+
+The native Phase 3 topology currently used for verification is:
+
+```text
+                         +----------------------+
+client --HTTP--> 8001 --+                      |
+                  8002 -+--> Postgres inventory +--> stock/ledger/saga state
+                         |                      |
+                         +--> 8003 mock payment +--> Postgres payment witness
+```
+
+The two application processes are identical and stateless. The mock payment
+provider is a separate process and writes only to its independent append-only
+witness database. Compose/nginx wiring remains deferred in this native-only
+environment; no Phase 4 crash recovery, lease takeover, or reconciler is
+included here.
+
+### Allocator
+
+`app/domain/allocator.py` is pure: it receives cart lines, node snapshots,
+coordinates, and a deterministic search budget. For up to twelve lines it
+solves the node coverage problem with exact subset dynamic programming using
+lexicographic `(shipments, distance)` cost. Larger carts use deterministic
+branch-and-bound seeded by greedy and report whether the budget proved
+optimality. The only split exception is a line that no single node can fully
+supply while aggregate capacity can satisfy it. The persisted plan includes
+the chosen lines, the snapshot, rejected alternatives, and an optimality
+certificate.
+
+### Checkout saga
+
+```text
+START --CAS HELD->CONFIRMING [checkout actor]
+  |
+  v
+PAYMENT_PENDING --provider charge(pay-<saga_id>)--> PAID
+  |                                                   |
+  | DECLINED                                         v
+  +--> COMPENSATING --CAS CONFIRMING->RELEASED --> DONE
+  |
+  + UNKNOWN/timeout --> PAYMENT_UNKNOWN (reservation stays CONFIRMING)
+
+PAID --> ALLOCATING --sorted stock CAS + COMMIT ledger--> ALLOCATED
+ALLOCATED --> CONFIRMED --CAS reservation + order + saga terminal--> DONE
+
+SWEEPER may CAS HELD->EXPIRED only. It cannot expire CONFIRMING.
+Every saga DB write is conditioned on saga epoch 1 in this phase.
+The epoch fences database writes only; it cannot fence an already-issued
+external provider effect. Deterministic payment_ref plus provider idempotency
+does that job.
+```
+
+### Phase 3 evidence captured so far
+
+- The stock-sized reservation run used 1,800 units of demand and produced 829
+  successful units; the offline per-SKU capacity optimum for the same carts was
+  829, so the measured gap was zero. J1 and I1-I7 passed on that event log.
+- The 5,000-request reserve-then-checkout run produced 944 CONFIRMED, 190
+  PAYMENT_DECLINED, and 86 PAYMENT_UNKNOWN orders. The first checker run found
+  a real I7 formula defect for confirmed COMMIT rows; I7 was corrected to
+  replay `RESERVE + COMMIT` as `(-qty, 0, +qty)`, and the rerun passed I1-I7,
+  J1, J2, M1-M3, O1-O2, and A1.
+- The 2,000-round confirm/sweeper race produced balanced results:
+  `CONFIRM_WINS=1000 SWEEP_WINS=1000`.
+- The allocation benchmark used 2,000 carts; DP strictly beat greedy on
+  shipments for 704 carts (42.08%) and on distance for 605 carts (36.16%).
+
+### Phase 3 mutation results
+
+The end-to-end mutation matrix is intentionally still open at this checkpoint.
+The required rows are listed here so the next verification task can replace
+each `NOT RUN` with a named checker failure, seed, and detection time; a process
+exit code alone is not evidence.
+
+| mutant | required catching invariant | status |
+|---|---|---|
+| `NO_EPOCH_CHECK` | pending Phase 4 zombie/fencing test | NOT RUN in Phase 3 |
+| `RANDOM_PAYMENT_REF` | M3 deterministic payment ref | NOT RUN in this checkpoint |
+| `DOUBLE_COMPENSATE` | I3/I7 ledger replay or O1 order stock | NOT RUN in this checkpoint |
+| `SKIP_COMMIT_LEDGER` | I3/I7/O1 | NOT RUN in this checkpoint |
+| `SWEEP_CONFIRMING` | O1 PAYMENT_UNKNOWN must remain CONFIRMING | NOT RUN in this checkpoint |
+
+### Phase 3 decisions
+
+- The test-only checkout delay is exposed through `X-Test-Checkout-Delay` only
+  when `ENABLE_TEST_ENDPOINTS=1`; normal clients cannot request it.
+- A slow checkout owner records its order UUID in `idempotency.resource_id`
+  immediately after START, so a waiter can identify the same business write.
+  The test delay used for replay remains below the five-second stale-owner
+  threshold; stale takeover and zombie fencing remain Phase 4 work.
