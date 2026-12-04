@@ -53,6 +53,31 @@ python3 -m pip --version
 pip 25.3 from /Library/Frameworks/Python.framework/Versions/3.10/lib/python3.10/site-packages/pip (python 3.10)
 ```
 
+Dependency installation output:
+
+```text
+Successfully installed hypothesis-6.168.5 psycopg-3.3.9 psycopg-binary-3.3.9 psycopg_pool-3.3.3
+```
+
+Post-install package evidence:
+
+```text
+hypothesis 6.168.5
+psycopg 3.3.9
+psycopg-binary 3.3.9
+psycopg-pool 3.3.3
+pytest 9.0.2
+pytest-asyncio 1.4.0
+httpx 0.28.1
+```
+
+Verifier syntax check:
+
+```text
+bash -n scripts/verify_phase1.sh && echo 'bash -n scripts/verify_phase1.sh: PASS'
+bash -n scripts/verify_phase1.sh: PASS
+```
+
 ## Defects found and fixed
 
 - The project metadata did not list `psycopg_pool` or Hypothesis, and used the
