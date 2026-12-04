@@ -10,14 +10,33 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./app/migrations:/docker-entrypoint-initdb.d:ro
 
-  api:
+  app1:
     build: .
     environment:
       DATABASE_URL: postgresql://inventory:inventory@db:5432/inventory
+      REPLICA_ID: app1
     depends_on:
       db:
         condition: service_healthy
+
+  app2:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://inventory:inventory@db:5432/inventory
+      REPLICA_ID: app2
+    depends_on:
+      db:
+        condition: service_healthy
+
+  mock-payment:
+    build: .
+    command: ["uvicorn", "harness.mock_payment.server:app", "--host", "0.0.0.0", "--port", "8100"]
+    environment:
+      REPLICA_ID: mock-payment
 
   nginx:
     image: nginx:1.27-alpine
@@ -26,4 +45,8 @@ services:
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
-      - api
+      - app1
+      - app2
+
+volumes:
+  postgres_data:

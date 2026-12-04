@@ -1,4 +1,4 @@
-.PHONY: up down test check chaos
+.PHONY: up down seed test check chaos
 
 PYTHON ?= python3
 
@@ -7,6 +7,10 @@ up:
 
 down:
 	docker compose down
+
+seed:
+	$(PYTHON) -m harness.generator --seed "$${SEED:-1}" --sql /tmp/inventory-seed.sql --world /tmp/inventory-world.json
+	docker compose exec -T db psql -U inventory -d inventory < /tmp/inventory-seed.sql
 
 test:
 	$(PYTHON) -m pytest

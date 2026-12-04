@@ -3,6 +3,7 @@ FROM python:3.12-slim
 WORKDIR /srv/app
 COPY pyproject.toml README.md ./
 COPY app ./app
+COPY harness ./harness
 
 RUN pip install --no-cache-dir .
 

@@ -1,0 +1,46 @@
+from pathlib import Path
+import os
+
+import pytest
+
+
+@pytest.fixture()
+def db_connection():
+    try:
+        import psycopg
+    except ImportError:
+        pytest.skip("psycopg is not installed")
+
+    dsn = os.getenv(
+        "TEST_DATABASE_URL",
+        os.getenv("DATABASE_URL", "postgresql://inventory:inventory@localhost:5432/inventory"),
+    )
+    try:
+        connection = psycopg.connect(dsn, autocommit=True)
+    except psycopg.OperationalError as exc:
+        pytest.skip(f"PostgreSQL unavailable: {exc}")
+
+    schema = Path(__file__).parents[1] / "app" / "migrations" / "001_init.sql"
+    connection.execute(schema.read_text(encoding="utf-8"))
+    connection.execute(
+        "TRUNCATE saga_events, stock_ledger, idempotency, sagas, orders, "
+        "reservation_lines, reservations, stock, nodes RESTART IDENTITY CASCADE"
+    )
+    connection.execute(
+        "INSERT INTO nodes (node, kind, x, y) VALUES "
+        "('node-a', 'warehouse', 0, 0), ('node-b', 'store', 1, 1)"
+    )
+    connection.execute(
+        "INSERT INTO stock "
+        "(sku, node, initial, available, reserved, sold, safety) VALUES "
+        "('sku-1', 'node-a', 10, 10, 0, 0, 1), "
+        "('sku-2', 'node-b', 5, 5, 0, 0, 0)"
+    )
+    try:
+        yield connection
+    finally:
+        connection.execute(
+            "TRUNCATE saga_events, stock_ledger, idempotency, sagas, orders, "
+            "reservation_lines, reservations, stock, nodes RESTART IDENTITY CASCADE"
+        )
+        connection.close()

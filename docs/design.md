@@ -1,5 +1,20 @@
 # Phase 1 design: Omnichannel Inventory Reservation & Allocation
 
+## Phase 1 implemented surface
+
+This phase now boots a PostgreSQL 16 schema from
+`app/migrations/001_init.sql`, exposes two identical FastAPI replicas behind
+nginx on port 8080, and includes a health endpoint that returns the serving
+replica id. The `mock-payment` container is a deliberately minimal stub with
+its own health endpoint. The async database module creates READ COMMITTED
+transactions and exposes PostgreSQL `now()`; no business operation has been
+implemented yet.
+
+The deterministic generator writes a seed SQL file and a JSON workload world.
+The v1 checker connects to PostgreSQL and runs I1-I5, printing PASS/FAIL with
+offending-row details. Money, justified-rejection, and expired-window checks
+remain explicit TODO stubs.
+
 ## 1. Problem and the HARD CORE
 
 This service reserves and allocates inventory across five warehouses and 200
