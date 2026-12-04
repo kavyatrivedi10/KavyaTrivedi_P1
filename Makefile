@@ -1,4 +1,4 @@
-.PHONY: up down seed test check chaos verify
+.PHONY: up down seed test check chaos load verify
 
 PYTHON ?= python3
 
@@ -21,6 +21,9 @@ check:
 
 chaos:
 	$(PYTHON) -m pytest -m chaos
+
+load:
+	$(PYTHON) -m harness.load --seed "$${SEED:-1}" --requests "$${REQUESTS:-1000}" --concurrency "$${CONCURRENCY:-50}" --replicas "$${REPLICAS:-8001,8002}" --mode "$${MODE:-mixed}"
 
 verify:
 	VERIFY_DB_ONLY="$${VERIFY_DB_ONLY:-1}" ./scripts/verify_phase1.sh

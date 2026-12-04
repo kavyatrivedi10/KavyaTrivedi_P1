@@ -33,6 +33,8 @@ run_psql() {
 cleanup() {
   if [[ "$DB_ONLY" != 1 ]]; then
     docker compose down >/dev/null 2>&1 || true
+  else
+    ./scripts/run_replicas.sh stop >/dev/null 2>&1 || true
   fi
 }
 trap cleanup EXIT
@@ -40,6 +42,20 @@ trap cleanup EXIT
 if [[ "$DB_ONLY" == 1 ]]; then
   echo "DEFERRED: no Docker — compose boot, nginx, two replicas, health fan-out, and service logs"
   "$PGISREADY_BIN"
+  need_command curl
+  export RESERVATION_TTL_SECONDS="${RESERVATION_TTL_SECONDS:-3}"
+  export SWEEP_INTERVAL_MS="${SWEEP_INTERVAL_MS:-200}"
+  ./scripts/run_replicas.sh start
+  for port in 8001 8002; do
+    for attempt in $(seq 1 60); do
+      if curl --fail --silent "http://127.0.0.1:${port}/healthz"; then
+        echo
+        break
+      fi
+      [[ "$attempt" == 60 ]] && die "native replica $port did not become healthy"
+      sleep 0.2
+    done
+  done
 else
   need_command docker
   docker compose version >/dev/null
