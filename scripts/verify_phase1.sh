@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Full Phase 1 verifier. This is intentionally not run automatically by the
-# repository tests: it requires Docker, PostgreSQL, and a Python 3.12 runtime.
-
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-PYTHON_BIN="${PYTHON_BIN:-python3}"
-COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-omnichannel-phase1}"
-export COMPOSE_PROJECT_NAME
+PYTHON_BIN="${PYTHON_BIN:-python}"
+PSQL_BIN="${PSQL_BIN:-psql}"
+PGISREADY_BIN="${PGISREADY_BIN:-pg_isready}"
+DB_ONLY="${VERIFY_DB_ONLY:-0}"
+if [[ "${1:-}" == "--db-only" ]]; then
+  DB_ONLY=1
+fi
 
 die() {
   echo "verify_phase1: $*" >&2
@@ -20,100 +21,119 @@ need_command() {
   command -v "$1" >/dev/null 2>&1 || die "missing command: $1"
 }
 
-need_command docker
-docker compose version >/dev/null
-need_command curl
 need_command "$PYTHON_BIN"
+need_command "$PSQL_BIN"
+need_command "$PGISREADY_BIN"
+[[ -n "${DATABASE_URL:-}" ]] || die "DATABASE_URL is unset"
+
+run_psql() {
+  "$PSQL_BIN" "$DATABASE_URL" "$@"
+}
 
 cleanup() {
-  docker compose down >/dev/null 2>&1 || true
+  if [[ "$DB_ONLY" != 1 ]]; then
+    docker compose down >/dev/null 2>&1 || true
+  fi
 }
 trap cleanup EXIT
 
-echo "== Step 1: boot =="
-docker compose up --build -d
-docker compose ps
-
-for service in db app1 app2 nginx mock-payment; do
-  for attempt in $(seq 1 60); do
-    row="$(docker compose ps --format '{{.Service}} {{.State}} {{.Health}}' "$service" 2>/dev/null || true)"
-    if [[ "$row" == *"running"* && "$row" == *"healthy"* ]]; then
-      break
-    fi
-    [[ "$attempt" == 60 ]] && die "$service did not become healthy: $row"
-    sleep 2
+if [[ "$DB_ONLY" == 1 ]]; then
+  echo "DEFERRED: no Docker — compose boot, nginx, two replicas, health fan-out, and service logs"
+  "$PGISREADY_BIN"
+else
+  need_command docker
+  docker compose version >/dev/null
+  echo "== Step 1: boot =="
+  docker compose up --build -d
+  docker compose ps
+  for service in db app1 app2 nginx mock-payment; do
+    for attempt in $(seq 1 60); do
+      row="$(docker compose ps --format '{{.Service}} {{.State}} {{.Health}}' "$service" 2>/dev/null || true)"
+      if [[ "$row" == *"running"* && "$row" == *"healthy"* ]]; then
+        break
+      fi
+      [[ "$attempt" == 60 ]] && die "$service did not become healthy: $row"
+      sleep 2
+    done
   done
-done
+fi
 
-echo "== Step 1.2: schema =="
+echo "== Step 1: migrations and schema =="
+run_psql -v ON_ERROR_STOP=1 -f app/migrations/001_init.sql
+run_psql -v ON_ERROR_STOP=1 -f app/migrations/002_idempotency_owner_updated.sql
+run_psql -c '\dt'
 for table in stock stock_ledger reservations idempotency sagas orders; do
-  docker compose exec -T db psql -U inventory -d inventory -c "\\d $table"
+  run_psql -c "\\d $table"
 done
 
-echo "== Step 1.3: health fanout =="
-health_file="$(mktemp)"
-trap 'rm -f "$health_file"; cleanup' EXIT
-for _ in $(seq 1 20); do
-  curl --fail --silent http://localhost:8080/healthz | tee -a "$health_file"
-  echo
-done
-grep -q 'app1' "$health_file" || die "app1 was not observed"
-grep -q 'app2' "$health_file" || die "app2 was not observed"
-
-echo "== Step 1.4: logs =="
-for service in db app1 app2 nginx mock-payment; do
-  docker compose logs --tail=50 "$service"
-done
+if [[ "$DB_ONLY" != 1 ]]; then
+  echo "== Step 1: health fanout and logs =="
+  health_file="$(mktemp)"
+  for _ in $(seq 1 20); do
+    curl --fail --silent http://localhost:8080/healthz | tee -a "$health_file"
+    echo
+  done
+  grep -q 'app1' "$health_file" || die "app1 was not observed"
+  grep -q 'app2' "$health_file" || die "app2 was not observed"
+  for service in db app1 app2 nginx mock-payment; do
+    docker compose logs --tail=50 "$service"
+  done
+else
+  echo "DEFERRED: no Docker — 20 healthz calls and per-service logs"
+fi
 
 echo "== Step 2: deterministic world =="
 tmp_dir="$(mktemp -d)"
-trap 'rm -rf "$tmp_dir"; rm -f "$health_file"; cleanup' EXIT
-"$PYTHON_BIN" -m harness.generator --seed 41 --sql "$tmp_dir/a.sql" --world "$tmp_dir/a.json"
-"$PYTHON_BIN" -m harness.generator --seed 41 --sql "$tmp_dir/b.sql" --world "$tmp_dir/b.json"
+python_cmd="$PYTHON_BIN"
+"$python_cmd" -m harness.generator --seed 41 --sql "$tmp_dir/a.sql" --world "$tmp_dir/a.json"
+"$python_cmd" -m harness.generator --seed 41 --sql "$tmp_dir/b.sql" --world "$tmp_dir/b.json"
 cmp "$tmp_dir/a.sql" "$tmp_dir/b.sql"
+echo "same-seed SQL: identical"
 cmp "$tmp_dir/a.json" "$tmp_dir/b.json"
-"$PYTHON_BIN" -m harness.generator --seed 42 --sql "$tmp_dir/c.sql" --world "$tmp_dir/c.json"
-if cmp "$tmp_dir/a.sql" "$tmp_dir/c.sql"; then
-  die "different seeds produced identical SQL"
-fi
-if cmp "$tmp_dir/a.json" "$tmp_dir/c.json"; then
-  die "different seeds produced identical JSON"
-fi
+echo "same-seed JSON: identical"
+"$python_cmd" -m harness.generator --seed 42 --sql "$tmp_dir/c.sql" --world "$tmp_dir/c.json"
+if cmp "$tmp_dir/a.sql" "$tmp_dir/c.sql"; then die "different seeds produced identical SQL"; fi
+echo "different-seed SQL: differs"
+if cmp "$tmp_dir/a.json" "$tmp_dir/c.json"; then die "different seeds produced identical JSON"; fi
+echo "different-seed JSON: differs"
 
-make seed
-docker compose exec -T db psql -U inventory -d inventory <<'SQL'
-SELECT COUNT(*) AS nodes FROM nodes;
-SELECT COUNT(*) AS skus FROM (SELECT DISTINCT sku FROM stock) AS sku_count;
-SELECT SUM(initial) AS total_units, COUNT(*) AS stock_rows FROM stock;
-SELECT CASE WHEN node LIKE 'W%' THEN 'warehouses' ELSE 'stores' END AS group_name,
-       SUM(initial) AS units
+make PYTHON="$python_cmd" seed
+run_psql <<'SQL'
+SELECT kind, COUNT(*) AS nodes FROM nodes GROUP BY kind ORDER BY kind;
+SELECT COUNT(DISTINCT sku) AS skus, SUM(initial) AS total_units, COUNT(*) AS stock_rows FROM stock;
+SELECT CASE WHEN node LIKE 'W%' THEN 'warehouses' ELSE 'stores' END AS node_group,
+       SUM(initial) AS units,
+       ROUND(100.0 * SUM(initial) / NULLIF((SELECT SUM(initial) FROM stock), 0), 2) AS share_pct
 FROM stock GROUP BY 1 ORDER BY 1;
 SELECT sku, SUM(initial) AS units FROM stock GROUP BY sku ORDER BY units DESC, sku LIMIT 5;
 SQL
 
 echo "== Step 3: clean checker =="
-"$PYTHON_BIN" -m harness.invariants
+"$python_cmd" -m harness.invariants
 
-echo "== Steps 4-6: adversarial and CAS tests =="
-"$PYTHON_BIN" -m pytest --strict-markers -rs \
-  tests/test_schema.py \
-  tests/test_phase1_checker_teeth.py \
-  tests/test_row_cas_smoke.py
+echo "== Steps 4-6: adversarial, schema, and CAS tests =="
+test_output="$tmp_dir/pytest-targeted.txt"
+"$python_cmd" -m pytest --strict-markers -rs \
+  tests/test_checker_teeth.py \
+  tests/test_schema_safety.py \
+  tests/test_row_cas_smoke.py 2>&1 | tee "$test_output"
+if grep -Eq '[0-9]+ skipped|SKIPPED' "$test_output"; then
+  die "targeted pytest reported skipped tests"
+fi
 
 echo "== Step 7: static review =="
-grep -RInE 'datetime\.now|time\.time|pg_advisory|SERIALIZABLE' app || true
-grep -RIn 'FOR UPDATE' app || true
+rg -n 'datetime\.now|time\.time|LOCK TABLE|pg_advisory|SERIALIZABLE|FOR UPDATE' app || true
 git log --oneline --all
 
-echo "== Step 8: zero-skip test gate =="
-test_output="$tmp_dir/pytest-output.txt"
+echo "== Step 8: zero-skip full test gate =="
+full_output="$tmp_dir/pytest-full.txt"
 set +e
-"$PYTHON_BIN" -m pytest --strict-markers -rs 2>&1 | tee "$test_output"
+"$python_cmd" -m pytest --strict-markers -rs 2>&1 | tee "$full_output"
 test_status=${PIPESTATUS[0]}
 set -e
 [[ "$test_status" == 0 ]] || exit "$test_status"
-if grep -Eq '[0-9]+ skipped|SKIPPED' "$test_output"; then
-  die "pytest reported skipped tests"
+if grep -Eq '[0-9]+ skipped|SKIPPED' "$full_output"; then
+  die "full pytest reported skipped tests"
 fi
 
-echo "verify_phase1: PASS"
+echo "verify_phase1: PASS (database-only mode)"

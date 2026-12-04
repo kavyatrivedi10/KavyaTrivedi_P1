@@ -195,7 +195,7 @@ def main() -> int:
         try:
             check(None)  # type: ignore[arg-type]
         except NotImplementedError as exc:
-            print(f"TODO {name}: {exc}")
+            print(f"NOT IMPLEMENTED {name}: {exc}")
     return 1 if failed else 0
 
 

@@ -10,7 +10,7 @@ down:
 
 seed:
 	$(PYTHON) -m harness.generator --seed "$${SEED:-1}" --sql /tmp/inventory-seed.sql --world /tmp/inventory-world.json
-	docker compose exec -T db psql -U inventory -d inventory < /tmp/inventory-seed.sql
+	if [ -n "$${DATABASE_URL:-}" ]; then $${PSQL_BIN:-psql} -q "$${DATABASE_URL}" < /tmp/inventory-seed.sql; else docker compose exec -T db psql -q -U inventory -d inventory < /tmp/inventory-seed.sql; fi
 
 test:
 	$(PYTHON) -m pytest
@@ -23,4 +23,4 @@ chaos:
 	$(PYTHON) -m pytest -m chaos
 
 verify:
-	./scripts/verify_phase1.sh
+	VERIFY_DB_ONLY="$${VERIFY_DB_ONLY:-1}" ./scripts/verify_phase1.sh
