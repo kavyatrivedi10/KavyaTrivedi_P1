@@ -154,7 +154,8 @@ transaction.
 
 - Idempotency claims are committed separately before the business transaction;
   the owner writes the final response in the same transaction as reservation
-  effects, and retryable failures delete the claim.
+  effects, retryable failures delete the claim, and a later request can take
+  over a stale claim using a PostgreSQL-time request-hash/timestamp CAS.
 - Contention retries are bounded at three attempts, then persist a 409
   response. This keeps an overloaded request from spinning forever.
 - The contention load mode disables release and uses a long TTL so J1 can
