@@ -2,8 +2,8 @@
 
 ## Execution boundary
 
-Execution stopped after Step 0 as required because Docker and a PostgreSQL
-runtime are unavailable in this environment. No Step 1–10 verification result
+Execution stopped after Step 0 as required because Docker is unavailable in
+this environment, so containerized PostgreSQL could not be started. No Step 1–10 verification result
 below is represented as passed. The complete deferred runner is
 [`scripts/verify_phase1.sh`](../scripts/verify_phase1.sh).
 
@@ -19,7 +19,7 @@ below is represented as passed. The complete deferred runner is
 | Step 1 boot and migration | `docker compose up --build -d` and psql schema inspection | NOT RUN | Docker unavailable; execution stopped after Step 0. |
 | Step 1 health fanout/logs | 20 health curls and per-service logs | NOT RUN | Docker unavailable. |
 | Step 2 determinism/seed/distribution | generator, `make seed`, psql counts | NOT RUN | Docker unavailable; no database execution. |
-| Step 3 clean checker | `python -m harness.invariants` | NOT RUN | No PostgreSQL runtime and Python 3.12 command unavailable. |
+| Step 3 clean checker | `python -m harness.invariants` | NOT RUN | Containerized PostgreSQL could not be started and the Python 3.12 command is unavailable. |
 | Step 4 checker teeth | adversarial pytest tests | NOT RUN | Execution stopped before Step 4. |
 | Step 5 schema safety net | PostgreSQL rejection tests | NOT RUN | Execution stopped before Step 5. |
 | Step 6 CAS smoke | `tests/test_row_cas_smoke.py` | NOT RUN | Execution stopped before Step 6. |
@@ -111,7 +111,7 @@ convert that fact into a verified score.
 
 ## Final verdict
 
-**NOT READY FOR PHASE 2.** The blockers are the missing Docker/PostgreSQL
-runtime and missing Python 3.12 runtime, plus the absence of executed evidence
-for Steps 1–8. Run `make verify` on a machine with those prerequisites; do not
+**NOT READY FOR PHASE 2.** The blockers are the missing Docker runtime and
+Python 3.12 runtime, plus the absence of executed PostgreSQL evidence for
+Steps 1–8. Run `make verify` on a machine with those prerequisites; do not
 advance based on this unevaluated state.
