@@ -37,6 +37,14 @@ def db_connection():
         "('sku-1', 'node-a', 10, 10, 0, 0, 1), "
         "('sku-2', 'node-b', 5, 5, 0, 0, 0)"
     )
+    payment_connection = None
+    payment_dsn = os.getenv("PAYMENT_DATABASE_URL")
+    if payment_dsn:
+        try:
+            payment_connection = psycopg.connect(payment_dsn, autocommit=True)
+            payment_connection.execute("TRUNCATE payment_charges")
+        except psycopg.OperationalError:
+            payment_connection = None
     try:
         yield connection
     finally:
@@ -44,4 +52,7 @@ def db_connection():
             "TRUNCATE saga_events, stock_ledger, idempotency, sagas, orders, "
             "reservation_lines, reservations, stock, nodes RESTART IDENTITY CASCADE"
         )
+        if payment_connection is not None:
+            payment_connection.execute("TRUNCATE payment_charges")
+            payment_connection.close()
         connection.close()

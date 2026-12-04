@@ -43,10 +43,13 @@ if [[ "$DB_ONLY" == 1 ]]; then
   echo "DEFERRED: no Docker — compose boot, nginx, two replicas, health fan-out, and service logs"
   "$PGISREADY_BIN"
   need_command curl
+  export PAYMENT_DATABASE_URL="${PAYMENT_DATABASE_URL:-${DATABASE_URL%/*}/inventory_payments}"
+  ./scripts/ensure_payment_db.sh
+  export ENABLE_TEST_ENDPOINTS=1
   export RESERVATION_TTL_SECONDS="${RESERVATION_TTL_SECONDS:-3}"
   export SWEEP_INTERVAL_MS="${SWEEP_INTERVAL_MS:-200}"
   ./scripts/run_replicas.sh start
-  for port in 8001 8002; do
+  for port in 8001 8002 8003; do
     for attempt in $(seq 1 60); do
       if curl --fail --silent "http://127.0.0.1:${port}/healthz"; then
         echo
@@ -78,6 +81,9 @@ echo "== Step 1: migrations and schema =="
 for migration in app/migrations/*.sql; do
   run_psql -v ON_ERROR_STOP=1 -f "$migration"
 done
+if [[ "$DB_ONLY" == 1 ]]; then
+  "$PSQL_BIN" "$PAYMENT_DATABASE_URL" -v ON_ERROR_STOP=1 -f harness/mock_payment/001_init.sql
+fi
 run_psql -c '\dt'
 for table in stock stock_ledger reservations idempotency sagas orders; do
   run_psql -c "\\d $table"

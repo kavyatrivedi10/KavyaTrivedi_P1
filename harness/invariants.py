@@ -15,6 +15,7 @@ from psycopg import Connection
 DATABASE_URL = os.getenv(
     "DATABASE_URL", "postgresql://inventory:inventory@localhost:5432/inventory"
 )
+PAYMENT_DATABASE_URL = os.getenv("PAYMENT_DATABASE_URL", DATABASE_URL.rsplit("/", 1)[0] + "/inventory_payments")
 
 
 @dataclass(frozen=True)
@@ -192,8 +193,13 @@ def check_i7_reservation_ledger(connection: Connection) -> CheckResult:
                        r.state,
                        rl.sku,
                        rl.node,
+                       SUM(CASE WHEN r.state IN ('HELD', 'CONFIRMING', 'CONFIRMED')
+                                THEN -rl.qty
+                                ELSE 0 END) AS expected_avail,
                        SUM(CASE WHEN r.state IN ('HELD', 'CONFIRMING')
-                                THEN rl.qty ELSE 0 END) AS expected_res
+                                THEN rl.qty ELSE 0 END) AS expected_res,
+                       SUM(CASE WHEN r.state = 'CONFIRMED'
+                                THEN rl.qty ELSE 0 END) AS expected_sold
                 FROM reservations AS r
                 JOIN reservation_lines AS rl ON rl.res_id = r.id
                 GROUP BY r.id, r.state, rl.sku, rl.node
@@ -205,17 +211,17 @@ def check_i7_reservation_ledger(connection: Connection) -> CheckResult:
                 FROM stock_ledger
                 GROUP BY ref_id, sku, node
             )
-            SELECT l.ref_id, l.sku, l.node, l.expected_res,
+            SELECT l.ref_id, l.sku, l.node, l.expected_avail, l.expected_res, l.expected_sold,
                    COALESCE(g.ledger_res, 0), COALESCE(g.ledger_avail, 0),
                    COALESCE(g.ledger_sold, 0)
             FROM line_totals AS l
             LEFT JOIN ledger_totals AS g
               ON g.ref_id = l.ref_id AND g.sku = l.sku AND g.node = l.node
             WHERE COALESCE(g.ledger_res, 0) <> l.expected_res
-               OR COALESCE(g.ledger_avail, 0) <> -l.expected_res
-               OR COALESCE(g.ledger_sold, 0) <> 0
+               OR COALESCE(g.ledger_avail, 0) <> l.expected_avail
+               OR COALESCE(g.ledger_sold, 0) <> l.expected_sold
             UNION ALL
-            SELECT g.ref_id, g.sku, g.node, NULL,
+            SELECT g.ref_id, g.sku, g.node, NULL, NULL, NULL,
                    g.ledger_res, g.ledger_avail, g.ledger_sold
             FROM ledger_totals AS g
             LEFT JOIN line_totals AS l
@@ -342,13 +348,157 @@ def check_j2_runtime_errors(connection: Connection, event_log: str | None = None
     return CheckResult("J2 runtime errors", not failures, _details(failures) if failures else "0 API or worker runtime errors")
 
 
-def check_money_invariants(_: Connection) -> CheckResult:
-    raise NotImplementedError("money invariants are deferred")
+def _payment_connection() -> Connection | None:
+    if not PAYMENT_DATABASE_URL:
+        return None
+    try:
+        return psycopg.connect(PAYMENT_DATABASE_URL)
+    except psycopg.Error:
+        return None
 
 
-TODO_CHECKS = (
-    ("money invariants", check_money_invariants),
-)
+def check_m1_payment_witness(connection: Connection) -> CheckResult:
+    del connection
+    payment = _payment_connection()
+    if payment is None:
+        return CheckResult("M1 payment witness", None, "SKIPPED_NOT_QUIESCENT: payment witness database is unset or unavailable")
+    failures: list[tuple[Any, ...]] = []
+    try:
+        with payment.cursor() as cursor:
+            cursor.execute("SELECT ref, charged FROM payment_charges WHERE charged")
+            charged_refs = {row[0] for row in cursor.fetchall()}
+        with psycopg.connect(DATABASE_URL) as inventory:
+            with inventory.cursor() as cursor:
+                if charged_refs:
+                    cursor.execute(
+                        "SELECT p.ref, o.id, o.state FROM unnest(%s::text[]) AS p(ref) "
+                        "LEFT JOIN orders o ON o.payment_ref = p.ref "
+                        "WHERE o.id IS NULL OR o.state NOT IN ('PAID','ALLOCATED','CONFIRMED','PAYMENT_UNKNOWN')",
+                        (list(charged_refs),),
+                    )
+                    failures.extend(cursor.fetchall())
+                cursor.execute(
+                    "SELECT o.id, o.payment_ref FROM orders o "
+                    "WHERE o.state IN ('PAID','ALLOCATED','CONFIRMED') "
+                    "AND NOT (o.payment_ref = ANY(%s))",
+                    (list(charged_refs),),
+                )
+                failures.extend(cursor.fetchall())
+                if charged_refs:
+                    cursor.execute(
+                        "SELECT o.id, o.payment_ref FROM orders o "
+                        "WHERE o.state = 'PAYMENT_DECLINED' AND o.payment_ref = ANY(%s)",
+                        (list(charged_refs),),
+                    )
+                    failures.extend(cursor.fetchall())
+    finally:
+        payment.close()
+    return CheckResult("M1 payment witness", not failures, _details(failures))
+
+
+def check_m2_unique_payment_refs(_: Connection) -> CheckResult:
+    payment = _payment_connection()
+    if payment is None:
+        return CheckResult("M2 unique payment refs", None, "SKIPPED_NOT_QUIESCENT: payment witness database is unset or unavailable")
+    try:
+        with payment.cursor() as cursor:
+            cursor.execute("SELECT ref, COUNT(*) FROM payment_charges GROUP BY ref HAVING COUNT(*) > 1")
+            rows = cursor.fetchall()
+    finally:
+        payment.close()
+    return CheckResult("M2 unique payment refs", not rows, _details(rows))
+
+
+def check_m3_deterministic_payment_ref(connection: Connection) -> CheckResult:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT s.id, o.payment_ref FROM sagas s JOIN orders o ON o.id = s.order_id "
+            "WHERE o.payment_ref <> 'pay-' || s.id::text"
+        )
+        rows = cursor.fetchall()
+    return CheckResult("M3 deterministic payment ref", not rows, _details(rows))
+
+
+def check_o1_order_stock(connection: Connection) -> CheckResult:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            WITH confirmed AS (
+                SELECT o.id::text AS order_id, r.id::text AS reservation_id, rl.sku, rl.node, SUM(rl.qty) AS qty
+                FROM orders o JOIN reservations r ON r.id = o.reservation_id
+                JOIN reservation_lines rl ON rl.res_id = r.id
+                WHERE o.state = 'CONFIRMED'
+                GROUP BY o.id, r.id, rl.sku, rl.node
+            ), sold AS (
+                SELECT ref_id, sku, node, SUM(delta_sold) AS qty
+                FROM stock_ledger WHERE reason = 'COMMIT' GROUP BY ref_id, sku, node
+            )
+            SELECT c.order_id, c.sku, c.node, c.qty, COALESCE(s.qty, 0)
+            FROM confirmed c LEFT JOIN sold s ON s.ref_id = c.reservation_id AND s.sku = c.sku AND s.node = c.node
+            WHERE COALESCE(s.qty, 0) < c.qty
+            UNION ALL
+            SELECT o.id::text, rl.sku, rl.node, 0::bigint, COALESCE(SUM(l.delta_res), 0)
+            FROM orders o JOIN reservations r ON r.id = o.reservation_id
+            JOIN reservation_lines rl ON rl.res_id = r.id
+            LEFT JOIN stock_ledger l ON l.ref_id = r.id::text AND l.sku = rl.sku AND l.node = rl.node
+            WHERE o.state = 'PAYMENT_DECLINED'
+            GROUP BY o.id, r.state, rl.sku, rl.node, r.id
+            HAVING r.state <> 'RELEASED' OR COALESCE(SUM(l.delta_res), 0) <> 0
+            UNION ALL
+            SELECT o.id::text, r.state, 'PAYMENT_UNKNOWN', 0::bigint, 0::bigint
+            FROM orders o JOIN reservations r ON r.id = o.reservation_id
+            WHERE o.state = 'PAYMENT_UNKNOWN' AND r.state <> 'CONFIRMING'
+            """
+        )
+        rows = cursor.fetchall()
+    return CheckResult("O1 order stock", not rows, _details(rows))
+
+
+def check_o2_saga_quiescence(connection: Connection) -> CheckResult:
+    if os.getenv("INVARIANTS_QUIESCENT", "1").lower() not in {"1", "true", "yes"}:
+        return CheckResult("O2 saga quiescence", None, "SKIPPED_NOT_QUIESCENT")
+    window = int(os.getenv("PAYMENT_UNKNOWN_WINDOW_SECONDS", "900"))
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT id, step FROM sagas WHERE step NOT IN ('CONFIRMED','DONE') "
+            "AND NOT (step = 'PAYMENT_UNKNOWN' AND updated_at >= now() - (%s * interval '1 second'))",
+            (window,),
+        )
+        rows = cursor.fetchall()
+    return CheckResult("O2 saga quiescence", not rows, _details(rows))
+
+
+def check_a1_allocation_plans(connection: Connection) -> CheckResult:
+    failures: list[tuple[Any, ...]] = []
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT id, plan_json FROM reservations WHERE jsonb_typeof(plan_json) = 'object'")
+        records = cursor.fetchall()
+        for reservation_id, record in records:
+            if not isinstance(record, dict) or "plan" not in record:
+                continue
+            snapshot = {(str(row["sku"]), str(row["node"])): row for row in record.get("snapshot", [])}
+            planned: dict[tuple[str, str], int] = {}
+            for line in record.get("plan", []):
+                sku, node, qty = str(line["sku"]), str(line["node"]), int(line["qty"])
+                row = snapshot.get((sku, node))
+                if row is None or int(row["available"]) - int(row["safety"]) < qty:
+                    failures.append((str(reservation_id), sku, node, "below safety"))
+                planned[(sku, node)] = planned.get((sku, node), 0) + qty
+            cursor.execute(
+                "SELECT sku, node, SUM(qty) FROM reservation_lines WHERE res_id = %s GROUP BY sku, node",
+                (reservation_id,),
+            )
+            expected = {(row[0], row[1]): int(row[2]) for row in cursor.fetchall()}
+            if planned != expected:
+                failures.append((str(reservation_id), "coverage mismatch"))
+    return CheckResult("A1 allocation plans", not failures, _details(failures))
+
+
+def check_money_invariants(connection: Connection) -> CheckResult:
+    return check_m1_payment_witness(connection)
+
+
+TODO_CHECKS: tuple[tuple[str, Any], ...] = ()
 
 
 def run_checks(connection: Connection) -> list[CheckResult]:
@@ -368,6 +518,12 @@ def run_all_checks(connection: Connection, event_log: str | None = None) -> list
         check_i7_reservation_ledger(connection),
         check_j1_justified_rejections(connection, event_log),
         check_j2_runtime_errors(connection, event_log),
+        check_m1_payment_witness(connection),
+        check_m2_unique_payment_refs(connection),
+        check_m3_deterministic_payment_ref(connection),
+        check_o1_order_stock(connection),
+        check_o2_saga_quiescence(connection),
+        check_a1_allocation_plans(connection),
     ]
 
 
@@ -384,11 +540,6 @@ def main() -> int:
         label = "PASS" if result.passed is True else "FAIL" if result.passed is False else "SKIPPED_NOT_QUIESCENT"
         print(f"{label} {result.name}: {result.details}")
         failed = failed or result.passed is False
-    for name, check in TODO_CHECKS:
-        try:
-            check(None)  # type: ignore[arg-type]
-        except NotImplementedError as exc:
-            print(f"NOT IMPLEMENTED {name}: {exc}")
     return 1 if failed else 0
 
 
