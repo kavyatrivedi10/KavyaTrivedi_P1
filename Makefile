@@ -1,4 +1,4 @@
-.PHONY: up down seed test check chaos
+.PHONY: up down seed test check chaos verify
 
 PYTHON ?= python3
 
@@ -21,3 +21,6 @@ check:
 
 chaos:
 	$(PYTHON) -m pytest -m chaos
+
+verify:
+	./scripts/verify_phase1.sh
