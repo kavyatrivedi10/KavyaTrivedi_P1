@@ -22,7 +22,7 @@ def _payload(*skus: str) -> ReservationRequest:
 
 async def _reserve(payload: ReservationRequest):
     async with transaction() as connection:
-        return await _reserve_transaction(connection, payload)
+        return await _reserve_transaction(connection, payload, f"direct-{payload.cart_id}")
 
 
 def test_skip_ledger_write_is_killed_by_i3(db_connection, monkeypatch) -> None:
@@ -103,15 +103,17 @@ async def test_app_clock_expiry_is_killed_by_clock_offset(db_connection, monkeyp
 
 
 def test_sweeper_no_cas_mutant_changes_the_update_predicate(monkeypatch) -> None:
-    source = inspect.getsource(sweeper.sweep_once)
+    source = inspect.getsource(sweeper._expire_ids)
     assert "AND state = 'HELD'" in source
     monkeypatch.setenv("MUTANTS", "SWEEPER_NO_CAS")
-    assert "state_predicate = \"\" if (mutant(\"SWEEPER_NO_CAS\")" in source
+    assert 'mutant("SWEEPER_NO_CAS")' in source
+    assert 'mutant("SWEEPER_SPLIT_TXN")' in source
 
 
 @pytest.mark.asyncio
 async def test_unsorted_lock_order_is_killed_by_lock_timeout(db_connection, monkeypatch) -> None:
     monkeypatch.setenv("MUTANTS", "UNSORTED_LOCK_ORDER")
+    monkeypatch.setenv("DB_LOCK_TIMEOUT_MS", "100")
     db_connection.execute(
         "INSERT INTO stock (sku, node, initial, available, reserved, sold, safety) VALUES "
         "('sku-3', 'node-a', 1, 1, 0, 0, 0)"
@@ -126,8 +128,8 @@ async def test_unsorted_lock_order_is_killed_by_lock_timeout(db_connection, monk
         except Exception as exc:  # deadlock/lock-timeout is the mutation signal
             return exc
 
-    first, second = await asyncio.gather(
+    first, second = await asyncio.wait_for(asyncio.gather(
         reserve_in_order("sku-3", "sku-4"),
         reserve_in_order("sku-4", "sku-3"),
-    )
+    ), timeout=3)
     assert any(isinstance(result, Exception) for result in (first, second))

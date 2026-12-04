@@ -139,6 +139,8 @@ async def test_expiry_without_api_traffic(db_connection) -> None:
 @pytest.mark.asyncio
 async def test_release_sweeper_race_2000_rounds(db_connection) -> None:
     print("RELEASE_SWEEPER_RACE_ROUNDS=2000")
+    release_wins = 0
+    expire_wins = 0
     async with httpx.AsyncClient(timeout=20.0) as client:
         for round_number in range(2000):
             reservation_id = str(uuid.uuid4())
@@ -159,12 +161,30 @@ async def test_release_sweeper_race_2000_rounds(db_connection) -> None:
                 (reservation_id,),
             )
             db_connection.commit()
-            _, sweep_result = await asyncio.gather(
-                client.delete(f"{REPLICAS[round_number % 2]}/reservations/{reservation_id}"),
-                sweep_once(),
-            )
+            if round_number % 2 == 0:
+                delete_task = asyncio.create_task(
+                    client.delete(f"{REPLICAS[round_number % 2]}/reservations/{reservation_id}")
+                )
+                await asyncio.sleep(0)
+                sweep_task = asyncio.create_task(sweep_once())
+            else:
+                sweep_task = asyncio.create_task(sweep_once())
+                await asyncio.sleep(0)
+                delete_task = asyncio.create_task(
+                    client.delete(f"{REPLICAS[round_number % 2]}/reservations/{reservation_id}")
+                )
+            deleted, _ = await asyncio.gather(delete_task, sweep_task)
             with db_connection.cursor() as cursor:
                 cursor.execute("SELECT state FROM reservations WHERE id = %s", (reservation_id,))
-                assert cursor.fetchone()[0] in {"RELEASED", "EXPIRED"}
+                state = cursor.fetchone()[0]
+                assert state in {"RELEASED", "EXPIRED"}
+                if state == "RELEASED":
+                    release_wins += 1
+                else:
+                    expire_wins += 1
                 cursor.execute("SELECT COUNT(*) FROM stock_ledger WHERE ref_id = %s AND reason IN ('RELEASE', 'EXPIRE')", (reservation_id,))
                 assert cursor.fetchone()[0] == 1
+            assert deleted.status_code == 200
+    print(f"RELEASE_WINS={release_wins} EXPIRE_WINS={expire_wins}")
+    assert release_wins > 0
+    assert expire_wins > 0
