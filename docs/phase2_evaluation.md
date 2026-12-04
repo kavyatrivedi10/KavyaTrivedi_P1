@@ -1,109 +1,101 @@
-# Phase 2 evaluation
+# Phase 2 hardening evaluation
 
 ## Scope
 
-This evaluation covers Phase 2 reservation, expiry, idempotency, allocator,
-checker, load, and native two-replica behavior. PostgreSQL 16 was running
-natively. Docker was unavailable, so compose boot, nginx fan-out, container
-health, and container logs are explicitly deferred rather than reported as
-passing.
+This is a native PostgreSQL 16 verification. Docker is unavailable, so
+compose boot, nginx, container health, and Docker fan-out are deferred. Two
+identical Uvicorn replicas were started natively on ports 8001 and 8002 for
+the database-backed checks.
 
 ## Evidence table
 
 | check | command run | result | evidence |
 |---|---|---|---|
-| Python/Postgres environment | `source .venv/bin/activate && python --version; pg_isready; psql "$DATABASE_URL" -c 'select version();'` | PASS | `Python 3.12.16`; `/tmp:5432 - accepting connections`; PostgreSQL `16.16` |
-| Docker boundary | `docker --version; docker compose version` | DEFERRED: no Docker | shell reported `docker: not found` and `docker compose: unavailable` |
-| Native replica boot | `./scripts/run_replicas.sh start` plus curl health probes | PASS | both returned `{"status":"ok","replica_id":"replica-8001"}` and `replica-8002` |
-| Migrations/schema | `psql "$DATABASE_URL" -f app/migrations/001_init.sql -f app/migrations/002_idempotency_owner_updated.sql; \dt; \d ...` | PASS | all nine tables listed; stock CHECKs, state CHECKs, unique indexes, and append-only trigger printed |
-| Same-seed determinism | generator twice with seed 41; `cmp` SQL and JSON | PASS | `same-seed SQL: identical`; `same-seed JSON: identical` |
-| Different-seed variation | generator seed 41 vs 42; `cmp` | PASS | `different-seed SQL: differs`; `different-seed JSON: differs` |
-| Seed shape | `make seed` plus SQL counts/distribution | PASS | 5 warehouses, 200 stores, 50 SKUs, 1,200 units, 10,250 stock rows; warehouses 900/75%, stores 300/25%; top SKU003 132 units |
-| Clean checker | `python -m harness.invariants` | PASS | I1-I7 PASS; J1 explicitly `SKIPPED_NOT_QUIESCENT` without an event log; all three deferred checks printed `NOT IMPLEMENTED` |
-| Checker teeth/schema/CAS | targeted `pytest --strict-markers -rs tests/test_checker_teeth.py tests/test_schema_safety.py tests/test_row_cas_smoke.py` | PASS | `15 passed in 2.35s` in the final gate |
-| Phase 2 mutation tests | `pytest -s --strict-markers tests/test_mutants.py` | PASS | `6 passed in 2.15s`; safety, atomicity, ledger, clock, lock-order, and sweeper-CAS mutant hooks were exercised |
-| Stale idempotency recovery | `pytest -s --strict-markers tests/test_idempotency_recovery.py` | PASS | `1 passed in 0.47s` |
-| 500 duplicate-key replay | focused pytest with `-s` | PASS | raw output included `IDEMPOTENCY_REPLAY_REQUESTS=500`; final focused run `3 passed in 44.91s` |
-| 500 last-unit races | focused pytest with `-s` | PASS | raw output included `LAST_UNIT_ROUNDS=500`; every round asserted `[201, 409]` |
-| 2,000 release/sweeper races | focused pytest with `-s` | PASS | raw output included `RELEASE_SWEEPER_RACE_ROUNDS=2000`; one terminal release/expire ledger per round |
-| Full zero-skip gate | `make verify` with native DB mode | PASS | `48 passed, 1 warning in 60.78s`; no skipped tests; `verify_phase1: PASS (database-only mode)` |
-| 2,000-request load | `harness.load --seed 77 --requests 2000 --concurrency 100 --mode contention` then checker with `EVENT_LOG` | PASS | `{"events": 2000, "statuses": {"201": 452, "409": 1548}}`; I1-I7 and J1 all PASS |
-| Static safety review | `rg` for app clock/locks/isolation and `git log --oneline` | PASS | only app-clock use is the opt-in `APP_CLOCK_EXPIRY` mutant; no table/advisory locks or SERIALIZABLE; `FOR UPDATE SKIP LOCKED` and READ COMMITTED are present |
+| Environment | `python --version; pg_isready; psql "$DATABASE_URL" -c 'select version();'; docker --version` | PASS / DEFERRED | Python 3.12.16; `/tmp:5432 - accepting connections`; PostgreSQL 16.16; Docker unavailable |
+| Docker deployment boundary | `docker compose up --build -d` | DEFERRED: no Docker | `DEFERRED: no Docker — compose boot, nginx, two replicas, health fan-out, and service logs` |
+| Native two-replica boot | `./scripts/run_replicas.sh start; curl .../healthz` | PASS | `replica-8001` and `replica-8002` both returned `{"status":"ok"}` |
+| Migration application and schema inspection | `make verify` migration loop and `psql \d` | PASS | 9 tables; stock identity/nonnegative checks; ledger append-only trigger; state checks; unique indexes printed |
+| Generator same-seed determinism | generator seed 41 twice; `cmp` SQL and JSON | PASS | `same-seed SQL: identical`; `same-seed JSON: identical` |
+| Generator different-seed variation | generator seeds 41 and 42; `cmp` | PASS | `different-seed SQL: differs`; `different-seed JSON: differs` |
+| Seed shape | `make seed` and SQL aggregate queries | PASS | 5 warehouses, 200 stores, 50 SKUs, 1,200 units, 10,250 stock rows |
+| Stock distribution | SQL warehouse/store and top-SKU queries | PASS | warehouses 900/75%; stores 300/25%; top SKU003 132 units |
+| Clean checker | `python -m harness.invariants` | PASS for I1-I8/I6/I7; load checks deferred | I1, I2, I3, I4, I5, I8, I6, I7 all `PASS`; J1/J2 report `SKIPPED_NOT_QUIESCENT` without an event log; money prints `NOT IMPLEMENTED` |
+| Checker teeth | `pytest -s tests/test_checker_teeth.py tests/test_checker_phase2.py` | PASS | `12 passed in 0.54s`; fabricated 409 and old-watermark-after-release both fail J1 as intended |
+| Schema safety net | targeted pytest in `make verify` | PASS | targeted gate: `15 passed in 0.97s`, including checks, trigger, unique/state constraints, and legal stock-plus-ledger transaction |
+| Row CAS smoke | `tests/test_row_cas_smoke.py` in targeted gate | PASS | included in `15 passed`; 200 rounds assert one winner per round |
+| TASK G1 last-unit race | focused pytest with `-s` | PASS | `LAST_UNIT_ROUNDS=500`; `4 passed in 24.03s` combined focused run |
+| TASK G2 hot-SKU load | `test_task_g2_hot_sku_2000_requests_preserve_invariants` | PASS | `TASK_G2_REQUESTS=2000`; `{"201": 9, "409": 1991}`; test passed in 3.12s |
+| TASK G3 expiry without API traffic | `test_expiry_without_api_traffic` in full gate | PASS | direct DB assertion found `EXPIRED`, available restored to 10, reserved 0 |
+| TASK G4 release/sweeper race | focused pytest with `-s` | PASS | `RELEASE_SWEEPER_RACE_ROUNDS=2000`; `RELEASE_WINS=20 EXPIRE_WINS=1980`; exactly one terminal ledger row per round |
+| TASK G5 two sweepers | `test_task_g5_two_sweepers_release_expired_hold_once` | PASS | `TASK_G5_SWEEPER_RESULTS=[0, 1]`; one expiry winner and one ledger row |
+| TASK G6 idempotency | focused pytest plus slow-owner test | PASS | `IDEMPOTENCY_REPLAY_REQUESTS=500`; combined focused run `4 passed in 24.03s`; slow-owner takeover returned `[201, 201]` with one reservation and one reserve ledger |
+| TASK G7 deadlock | `test_task_g7_sorted_lock_order_has_no_deadlock` | PASS | `TASK_G7_RESULTS=[201, 201]`; `2 passed in 0.46s` with G5 |
+| TASK G8 allocator/idempotency units | allocator tests and `test_task_g8...` | PASS | `TASK_G8_STATUSES=[201, 201, 422]`; unit tests passed |
+| Exact J1 mixed workload | `harness.load --seed 202 --requests 2200 --concurrency 100 --mode mixed` then checker | PASS | `{"events": 3001, ... "409": 2656}`; `PASS J1 justified rejection: 0 unjustified 409 events` |
+| Mutation end-to-end | `scripts/verify_phase2_mutants.sh` and strengthened lock-order run | PASS | all six mutant checkers exited 1; same-seed healthy controls exited 0; matrix is in `docs/design.md` |
+| Full zero-skip gate | `make verify` | PASS | `56 passed, 1 warning in 33.18s`; `verify_phase1: PASS (database-only mode)`; no pytest skips |
 
-Raw final gate summary:
+Raw focused concurrency output:
+
+```text
+LAST_UNIT_ROUNDS=500
+.
+RELEASE_SWEEPER_RACE_ROUNDS=2000
+RELEASE_WINS=20 EXPIRE_WINS=1980
+.
+IDEMPOTENCY_REPLAY_REQUESTS=500
+..
+4 passed in 24.03s
+```
+
+Raw final gate output:
 
 ```text
 == Steps 4-6: adversarial, schema, and CAS tests ==
 ...............                                                          [100%]
-15 passed in 2.35s
+15 passed in 0.97s
 == Step 8: zero-skip full test gate ==
-................................................                         [100%]
-48 passed, 1 warning in 60.78s (0:01:00)
+........................................................                 [100%]
+56 passed, 1 warning in 33.18s
 verify_phase1: PASS (database-only mode)
-```
-
-Raw high-contention summary:
-
-```text
-IDEMPOTENCY_REPLAY_REQUESTS=500
-.
-LAST_UNIT_ROUNDS=500
-.
-RELEASE_SWEEPER_RACE_ROUNDS=2000
-.
-3 passed in 44.91s
-```
-
-Raw load/checker summary:
-
-```text
-{"events": 2000, "output": "logs/phase2-load-events.jsonl", "statuses": {"201": 452, "409": 1548}}
-PASS I1 identity: 0 offending rows
-PASS I2 nonnegative counters: 0 offending rows
-PASS I3 ledger replay: 0 offending rows
-PASS I4 active reserved lines: 0 offending rows
-PASS I5 confirmed sold lines: 0 offending rows
-PASS I6 expired HELD: 0 offending rows
-PASS I7 reservation ledger: 0 offending rows
-PASS J1 justified rejection: 0 unjustified 409 events; checked 1548
-NOT IMPLEMENTED money invariants: money invariants are deferred
-NOT IMPLEMENTED justified rejection: justified-rejection checks are deferred
-NOT IMPLEMENTED no expired-hold window: expired-hold window checks are deferred
 ```
 
 ## Defects found and fixed
 
-| defect | how found | fix |
+| defect | evidence | fix |
 |---|---|---|
-| load harness still referenced a removed shared RNG | first standalone load attempt raised `NameError: name 'rng' is not defined` | use a per-request seeded RNG; included in `f2df05c` |
-| contention load mixed releases into J1’s timestamp reconstruction | first valid load produced 219 J1 false positives | contention mode now keeps holds and uses a long TTL; mixed mode retains release/retry coverage; `f2df05c` |
-| clock-mutant test used a 0.2-second hold while real replica sweepers were running | full suite saw `EXPIRED` before the test’s mutant path | increased the isolated fixture expiry to two seconds; `61ff950` |
-| idempotency claim could remain IN_PROGRESS after a process crash | failure-mode review of the committed claim transaction | stale request-hash/timestamp CAS takeover plus regression test; `73577b9`, `29497f8` |
-| one last-unit test used a synchronous HTTP client context manager in async code | focused test raised a context-manager error | corrected the test to `async with`; `61ff950` |
+| J1 used a later clock observation and could report false positives under mixed load | 2,000+ mixed requests initially produced unjustified 409s | reservation decisions now return ledger watermark, PostgreSQL snapshot, and decision xid; J1 replays visible ledger rows through that watermark |
+| final contention fallback converted a failed CAS into a false definitive 409 and could commit partial work | mixed-load checker found I4/I7 failures | contention failure is caught outside the transaction; partial work rolls back before retry/fallback |
+| slow idempotency owners had no business-write uniqueness fence | slow-owner takeover test | migration 003 adds partial unique `reservations(idempotency_key)`; stale takeover threshold is 5 PostgreSQL seconds |
+| load harness did not log release-side HTTP/transport failures | mutation runs could abort without checker evidence | release failures are written as status 500/599 events and J2 checks them |
+| sweeper sorted lines only inside each reservation | healthy short-TTL run produced PostgreSQL deadlocks | selected reservations are CASed first, then all batch lines are globally sorted by `(sku,node)` |
+| Phase 2 checker still listed removed checks as NOT IMPLEMENTED | checker output contradicted implemented code | only deferred money invariants remain in the TODO table |
+| migration runner omitted migrations 003 and 004 | clean verification would miss idempotency uniqueness and ledger xid | `scripts/verify_phase1.sh` now applies every sorted migration |
 
 ## Known gaps
 
 | severity | gap |
 |---|---|
-| blocker for deployment acceptance | Docker, nginx, container health, compose migrations, and LB fan-out were not executable because Docker is absent. Native two-process fan-out was run instead. |
-| should-fix | Load events obtain `db_ts` through a subsequent `/internal/now` request rather than returning the exact reservation transaction timestamp; the monotone contention workload passed J1, but exact event-time attribution should be tightened before adversarial mixed-load use. |
-| acceptable for Phase 2 | Checkout’s HELD-to-CONFIRMING endpoint, payment gateway behavior, order transitions, recovery saga, and real charging are intentionally deferred. |
-| acceptable for Phase 2 | The `SWEEPER_NO_CAS` mutant is checked structurally because the row lock held by `FOR UPDATE SKIP LOCKED` makes a live stale-row interleaving difficult to induce; the production SQL still contains the CAS predicate and the hook is covered by the mutation test. |
+| blocker for container deployment acceptance | Docker, nginx, compose health, and container log checks remain unexecuted because Docker is not installed |
+| should-fix | J2 is an operational checker for API/worker errors, not a business invariant; production metrics are still needed |
+| acceptable for Phase 2 | Checkout/CONFIRMING endpoint, payment gateway, orders, saga recovery, and real charging are intentionally Phase 3 scope |
+| acceptable for Phase 2 | `SWEEPER_NO_CAS` is structurally covered and documented as equivalent because the normal transaction holds the row lock through state and stock updates |
 
 ## Rubric self-score
 
 | rubric line | score (0-4) | justification |
 |---|---:|---|
-| Names the hard core before coding starts | 4 | The original Phase 1 history has `44687f5 docs: define phase 1 correctness design` before `1723ffc feat: add phase 1 schema and invariant checker`; the current design still states that the allocator is not the hard core. |
-| Consistency model chosen on purpose, failure modes stated | 4 | `docs/design.md` has READ COMMITTED, “Why not SERIALIZABLE?”, “Why no global lock?”, CAS actors, and the failure table. |
-| Checker has teeth | 4 | I1-I5 corruption tests, I6/I7/J1 tests, six mutant tests, and the 2,000-request load/checker run passed with J1 checking 1,548 rejections. |
-| Schema is a safety net | 4 | The final gate printed stock CHECKs, reservation/order state CHECKs, unique constraints, the ledger trigger, and the safety-net tests passed. |
-| Diagram matches what is actually built | 3 | The native two-replica/Postgres diagram matches the executed system; Docker/nginx is explicitly shown as deferred rather than falsely represented as verified. |
+| Names the hard core before coding starts | 4 | Git history has design commit `44687f5` before schema code `1723ffc`; the design explicitly says the allocator is not the hard core |
+| Consistency model chosen on purpose, failure modes stated | 4 | design has READ COMMITTED, why-not-SERIALIZABLE, why-no-global-lock, actor-labelled state machines, and the failure table |
+| Checker has teeth | 4 | I1-I5 corruption tests, I6-I8/J1/J2 teeth, six killed mutants, and a 2,200-request J1 run with zero false positives |
+| Schema is a safety net | 4 | `make verify` applied all migrations; checks, trigger, unique constraints, and legal-path tests passed |
+| Diagram matches what is actually built | 3 | native two-replica/Postgres diagram matches executed scope; Docker/nginx is explicitly deferred |
 
 ## Verdict
 
 **READY FOR PHASE 3 for the native PostgreSQL Phase 2 scope.**
 
-The remaining deployment blocker is Docker-based compose/nginx verification,
-and the next phase still needs checkout, payment, order, and saga behavior.
-Those are recorded as scope gaps, not silently claimed as implemented.
+There is one deployment blocker: Docker-dependent compose/nginx verification
+is deferred. No business or checker blocker remains in the tested native
+scope. Phase 3 must add checkout, payment, order, and saga behavior without
+weakening the invariants documented here.
