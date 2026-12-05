@@ -35,6 +35,12 @@ export PAYMENT_DATABASE_URL=postgresql://user@localhost:5432/inventory_payments
 make verify
 ```
 
+The final panel command is `make panel PANEL_ARGS=--fast` for a scaled
+rehearsal, or `make panel` for the full 5,000-attempt / real-TTL run. It prints
+the kill/restart event, replay scoreboard, order-state counts, and checker
+output. Panel results are not claimed here unless the command has actually
+been run in the current environment.
+
 `make verify` uses native PostgreSQL when `VERIFY_DB_ONLY=1` (the default in
 this checkout), applies all inventory and witness migrations, seeds a world,
 runs the checker, and rejects skipped pytest tests. `make chaos` runs the
@@ -72,9 +78,10 @@ nginx + Docker Compose path: UNVERIFIED in this environment (Docker absent)
   evidence is retained in [docs/design.md](docs/design.md). The held-out pass
   was `3/4`; `PLAN_IGNORES_SAFETY` is proven equivalent at the API boundary
   because the SQL safety CAS still rejects the request.
-- Allocator: 100.00% of 944 brute-force samples were proven optimal; current
-  DP p50/p95/p99 is `4.713/8.098/8.462 ms` and greedy is
-  `10.856/20.382/20.798 ms`.
+- Allocator: the checked-in report has three baselines (nearest line, standard
+  set-cover greedy, exact ours); seed 1 with 200 carts proved 100% of sampled
+  exact plans optimal and exact ours was no worse than nearest on all 171
+  solvable carts. See [docs/alloc_report.md](docs/alloc_report.md).
 - Fill-rate report: demand `12748`, per-SKU capacity upper bound `1057`, and
   sampled greedy placement `761`; this is a quality metric, not a safety
   invariant.
@@ -124,3 +131,4 @@ Docker result is represented as a native correctness result.
 
 The implementation contract is in [AGENTS.md](AGENTS.md). Architecture and
 deliberate decisions are tracked in [docs/design.md](docs/design.md).
+The rubric-to-evidence map is [docs/submission_checklist.md](docs/submission_checklist.md).
