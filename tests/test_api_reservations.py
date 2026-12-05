@@ -119,7 +119,13 @@ async def test_expiry_without_api_traffic(db_connection) -> None:
         )
         assert response.status_code == 201
         reservation_id = response.json()["reservation_id"]
-    await asyncio.sleep(4.0)
+    # Make the expiry boundary explicit with PostgreSQL time so this test is
+    # independent of the long TTL used by the 500-request checkout fan-in.
+    db_connection.execute(
+        "UPDATE reservations SET expires_at = now() - interval '1 second' WHERE id = %s",
+        (reservation_id,),
+    )
+    await asyncio.sleep(0.5)
     with db_connection.cursor() as cursor:
         cursor.execute("SELECT state FROM reservations WHERE id = %s", (reservation_id,))
         state = cursor.fetchone()[0]
