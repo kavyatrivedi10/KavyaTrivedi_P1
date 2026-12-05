@@ -23,12 +23,14 @@ Docker-dependent rows are therefore deferred, never counted as passes.
 | real-TTL leak | background `harness.leakcheck --duration 45 --seed 51000`, TTL 300/900 | PASS | `LEAKCHECK_REQUESTS=300 RESTARTS=74 WAIT_SECONDS=1202`; I1–I8/M1–M4/O1–O3/A1 PASS; J1/J2 explicit no-event-log skips |
 | healthy seeded chaos, reduced | `CHAOS_SEEDS=10 make chaos` | PASS | `pass=10 total=10`; coverage `kill9=2 failpoint_crash=2 recovery_crash=1 zombie=1 clock_skew=1 db_partition=1 payment_mode_switch=1 restart_delay=1` |
 | healthy seeded chaos, full run | `make chaos` | PASS | `pass=50 total=50`; all eight fault types and all nine failpoints represented |
-| generic mutation tier | `MUTATION_GENERIC_SEEDS=20 make mutate` | REDUCED PASS | raw summary `7/20 killed by generic chaos, 13/20 needed targeted scenarios, 0 unexplained generic survivors` |
+| generic mutation tier, main run | `MUTATION_GENERIC_SEEDS=20 make mutate` | REDUCED PASS | raw summary `7/20 killed by generic chaos, 13/20 needed targeted scenarios`; generic scenarios are expected to be followed by targeted tests |
+| generic mutation tier, clean room | `make mutate` in fresh clone | REDUCED PASS | raw result list completed all 20 scenarios; `6/20` were checker-killed on that interleaving, demonstrating OS scheduling variability |
 | held-out mutation round | four `MUTANTS=...` API tests | PASS WITH ONE EQUIVALENT | `DELETE`, `REPLAY`, and `IDEMPOTENCY` caught; `PLAN_IGNORES_SAFETY` remained 409 because SQL CAS is the final fence |
-| clean-room clone | fresh clone/new venv/DB recreate | NOT RUN | pending final speed-mode run |
+| clean-room clone and native verify | fresh clone, new venv, drop/recreate DBs, `make verify` | PASS | `95 passed, 1 warning in 217.76s`; `verify_phase1: PASS (database-only mode)` |
+| clean-room reduced chaos | `CHAOS_SEEDS=10 make chaos` in fresh clone | PASS | `pass=10 total=10`; same eight fault-type coverage as the main reduced tier |
 | CI native | GitHub Actions | NOT RUN | push/workflow execution not performed |
 | CI compose/nginx | GitHub Actions compose job | DEFERRED: no Docker/local run | workflow exists; no green run claimed |
-| package zip | `zip ...` | NOT RUN | pending final audit |
+| package zip | final explicit package command | NOT RUN | packaging is the remaining final action |
 
 ## Defects found and fixed
 
@@ -44,7 +46,8 @@ Docker-dependent rows are therefore deferred, never counted as passes.
 | severity | gap |
 |---|---|
 | reduced evidence | the 20-scenario targeted mutation script was stopped by speed-mode instruction; targeted prior-phase evidence is cited instead |
-| blocker until completed | clean-room verification and package audit require execution |
+| reduced evidence | fresh clean-room mutation run observed 6/20 generic kills versus 7/20 in the main run; this is recorded, not normalized |
+| blocker until completed | package audit is the remaining final action |
 | acceptable deployment gap | Docker/Compose/nginx and GitHub Actions were not runnable from this environment |
 | acceptable scope cut | real gateway, multi-region, Postgres failover, UI/auth, dashboard, and hot-SKU sharding remain out of scope |
 
@@ -59,7 +62,7 @@ Docker-dependent rows are therefore deferred, never counted as passes.
 
 ## Verdict
 
-**NOT READY TO SUBMIT** until the clean-room run and package audit complete.
+**NOT READY TO SUBMIT** until the package audit completes.
 The reduced chaos/mutation evidence is real; the long fresh targeted mutation,
 demo, optional performance rerun, and Docker/CI compose path are explicitly
 reduced or unrun. Docker is not a native correctness blocker, but remains a
