@@ -11,7 +11,7 @@ down:
 seed:
 	$(PYTHON) -m harness.generator --seed "$${SEED:-1}" --sql /tmp/inventory-seed.sql --world /tmp/inventory-world.json
 	if [ -n "$${DATABASE_URL:-}" ]; then $${PSQL_BIN:-psql} -q "$${DATABASE_URL}" < /tmp/inventory-seed.sql; else docker compose exec -T db psql -q -U inventory -d inventory < /tmp/inventory-seed.sql; fi
-	if [ -n "$${PAYMENT_DATABASE_URL:-}" ]; then $${PSQL_BIN:-psql} -q "$${PAYMENT_DATABASE_URL}" -c "TRUNCATE payment_charges, payment_cancellations"; fi
+	if [ -n "$${PAYMENT_DATABASE_URL:-}" ]; then $${PSQL_BIN:-psql} -q "$${PAYMENT_DATABASE_URL}" -c "TRUNCATE payment_charges, payment_cancellations, payment_charge_attempts"; fi
 
 test:
 	$(PYTHON) -m pytest

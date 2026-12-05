@@ -48,10 +48,14 @@ attempts: dict[str, int] = {}
 
 def _ensure_schema() -> None:
     assert pool is not None
-    sql = Path(__file__).with_name("001_init.sql").read_text(encoding="utf-8")
+    if os.getenv("PAYMENT_SCHEMA_READY") == "1":
+        return
     with pool.connection() as connection:
         with connection.transaction():
-            connection.execute(sql)
+            for path in sorted(Path(__file__).parent.glob("*_init.sql")):
+                connection.execute(path.read_text(encoding="utf-8"))
+            for path in sorted(Path(__file__).parent.glob("*_amount_attempts.sql")):
+                connection.execute(path.read_text(encoding="utf-8"))
 
 
 def _record_charge(request: ChargeRequest) -> tuple[str, bool]:
@@ -66,6 +70,10 @@ def _record_charge(request: ChargeRequest) -> tuple[str, bool]:
         outcome, charged = determine_outcome(request.ref, os.getenv("PAYMENT_SEED", "phase3"))
     with pool.connection() as connection:
         with connection.transaction():
+            connection.execute(
+                "INSERT INTO payment_charge_attempts (ref, amount) VALUES (%s, %s)",
+                (request.ref, request.amount),
+            )
             cancelled = connection.execute(
                 "SELECT 1 FROM payment_cancellations WHERE ref = %s",
                 (request.ref,),

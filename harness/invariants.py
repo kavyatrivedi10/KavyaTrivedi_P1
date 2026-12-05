@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,6 +25,8 @@ class CheckResult:
     name: str
     passed: bool | None
     details: str
+    check_id: str = ""
+    duration_ms: float = 0.0
 
 
 def _details(rows: list[tuple[Any, ...]]) -> str:
@@ -442,6 +446,38 @@ def check_m3_deterministic_payment_ref(connection: Connection) -> CheckResult:
     return CheckResult("M3 deterministic payment ref", not rows, _details(rows))
 
 
+def check_m4_payment_amount(connection: Connection) -> CheckResult:
+    """Every settled order and every recorded charge attempt use one amount."""
+    payment = _payment_connection()
+    if payment is None:
+        return CheckResult("M4 payment amount", None, "SKIPPED_NOT_QUIESCENT: payment witness database is unset or unavailable")
+    failures: list[tuple[Any, ...]] = []
+    try:
+        with payment.cursor() as cursor:
+            cursor.execute("SELECT ref, amount FROM payment_charge_attempts ORDER BY id")
+            attempts = cursor.fetchall()
+            cursor.execute("SELECT ref, amount FROM payment_charges")
+            charges = dict(cursor.fetchall())
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT id, payment_ref, total FROM orders "
+                "WHERE state IN ('PAID','ALLOCATED','CONFIRMED')"
+            )
+            settled_orders = cursor.fetchall()
+        for order_id, ref, total in settled_orders:
+            if ref not in charges or charges[ref] != total:
+                failures.append((order_id, ref, total, charges.get(ref)))
+        requested: dict[str, set[str]] = {}
+        for ref, amount in attempts:
+            requested.setdefault(str(ref), set()).add(str(amount))
+        for ref, values in requested.items():
+            if len(values) > 1 or (ref in charges and str(charges[ref]) not in values):
+                failures.append((ref, sorted(values), str(charges.get(ref))))
+    finally:
+        payment.close()
+    return CheckResult("M4 payment amount", not failures, _details(failures))
+
+
 def check_o1_order_stock(connection: Connection) -> CheckResult:
     with connection.cursor() as cursor:
         cursor.execute(
@@ -557,6 +593,7 @@ def run_all_checks(connection: Connection, event_log: str | None = None) -> list
         check_m1_payment_witness(connection),
         check_m2_unique_payment_refs(connection),
         check_m3_deterministic_payment_ref(connection),
+        check_m4_payment_amount(connection),
         check_o1_order_stock(connection),
         check_o2_saga_quiescence(connection),
         check_o3_recovery_takeover_uniqueness(connection),
@@ -573,10 +610,22 @@ def main() -> int:
         return 1
 
     failed = False
-    for result in results:
+    machine: list[dict[str, Any]] = []
+    for index, result in enumerate(results, 1):
+        started = time.perf_counter()
         label = "PASS" if result.passed is True else "FAIL" if result.passed is False else "SKIPPED_NOT_QUIESCENT"
         print(f"{label} {result.name}: {result.details}")
         failed = failed or result.passed is False
+        match = re.search(r"(\d+) offending rows", result.details)
+        machine.append({
+            "id": result.check_id or f"C{index}",
+            "name": result.name,
+            "status": label,
+            "offending_count": int(match.group(1)) if match else (0 if result.passed is True else None),
+            "samples": [result.details] if "sample=" in result.details else [],
+            "duration_ms": round((time.perf_counter() - started) * 1000, 3),
+        })
+    print("CHECKER_JSON " + json.dumps({"checks": machine, "exit_code": 1 if failed else 0}, sort_keys=True))
     return 1 if failed else 0
 
 
