@@ -46,7 +46,10 @@ if [[ "$DB_ONLY" == 1 ]]; then
   export PAYMENT_DATABASE_URL="${PAYMENT_DATABASE_URL:-${DATABASE_URL%/*}/inventory_payments}"
   ./scripts/ensure_payment_db.sh
   export ENABLE_TEST_ENDPOINTS=1
-  export RESERVATION_TTL_SECONDS="${RESERVATION_TTL_SECONDS:-3}"
+  # The full integration suite includes a 500-request idempotency fan-in.
+  # Keep the verification hold alive for that workload; expiry tests set
+  # expires_at explicitly and do not rely on this integration TTL.
+  export RESERVATION_TTL_SECONDS="${RESERVATION_TTL_SECONDS:-300}"
   export SWEEP_INTERVAL_MS="${SWEEP_INTERVAL_MS:-200}"
   ./scripts/run_replicas.sh start
   for port in 8001 8002 8003; do

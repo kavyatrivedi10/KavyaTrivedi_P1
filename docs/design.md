@@ -277,10 +277,16 @@ does that job.
   a real I7 formula defect for confirmed COMMIT rows; I7 was corrected to
   replay `RESERVE + COMMIT` as `(-qty, 0, +qty)`, and the rerun passed I1-I7,
   J1, J2, M1-M3, O1-O2, and A1.
-- The 2,000-round confirm/sweeper race produced balanced results:
-  `CONFIRM_WINS=1000 SWEEP_WINS=1000`.
-- The allocation benchmark used 2,000 carts; DP strictly beat greedy on
-  shipments for 704 carts (42.08%) and on distance for 605 carts (36.16%).
+- The close-out barrier race used 2,000 rounds with seeded 0-5ms actor jitter:
+  `CONFIRM_WINS=1452 SWEEP_WINS=548`, and the release race produced
+  `RELEASE_WINS=1204 EXPIRE_WINS=796`; both reported exactly one terminal
+  ledger row in all 2,000 rounds. The winner is the transaction whose
+  PostgreSQL conditional update affected the HELD row; the losing update
+  affects zero rows.
+- The allocation benchmark used 2,000 carts; greedy is standard set-cover
+  greedy, DP proved 100.00% of 944 brute-force samples optimal, and the
+  measured DP latency was p50/p95/p99 5.459/11.419/15.565ms while greedy was
+  12.634/27.442/37.731ms.
 
 ### Phase 3 mutation results
 
@@ -364,6 +370,10 @@ contract; a real gateway is still cut from this phase.
 | unknown provider | reconciler queries witness; cancel precedes FAILED compensation | M1 and O1 |
 | late charge after cancel | provider returns DECLINED and writes no second charge | M1 and cancellation trigger |
 | duplicate recovery claim | epoch/CAS and `O3 recovery takeover uniqueness` detect duplicate takeover | one current owner per epoch |
+| confirm versus sweeper | 2,000 barrier rounds: `CONFIRM_WINS=1452`, `SWEEP_WINS=548`; one terminal ledger row every round | HELD CAS and ledger atomicity |
+| release versus sweeper | 2,000 barrier rounds: `RELEASE_WINS=1204`, `EXPIRE_WINS=796`; one terminal ledger row every round | no leaked or double-released hold |
+| slow idempotency owner | both printed bodies carried the same reservation ID after the stale threshold | one business reservation |
+| DB blackhole on replica 1 | proxy returned `OK blackhole` then `OK heal`; stale replica returned 409, survivor finished at epoch 2, checker exit 0 | fencing and recovery |
 
 ## Phase 4 mutation results
 
@@ -379,6 +389,8 @@ the process exit—must fail.
 | `CANCEL_SKIPPED` | 1,000 always-unknown checkouts, 7446 | M1 | KILLED; checker exit 1 |
 | `RESUME_RECALLS_NEW_REF` | recovery failpoint, 7445 | M1 | KILLED; checker exit 1 |
 | `RECOVERY_NO_SKIP_LOCKED` | two live recoverers, 7447 | O3 | KILLED; checker exit 1 |
+| `APP_CLOCK_EXPIRY` | clock offsets -120/+120, 9308 | I6 | KILLED; healthy offsets both EXPIRED |
+| `SWEEPER_SPLIT_TXN` | mixed load, 915 | J2 | KILLED; 7 runtime errors |
 
 `SWEEPER_NO_CAS` remains equivalent to `SWEEPER_SPLIT_TXN` in this schema:
 with the row lock held from selection through release, the lock itself makes a
@@ -394,5 +406,9 @@ is the meaningful stale-selection test.
   provider status is known or the provider cancel fence succeeds. There is no
   release-before-cancel path.
 - The native supervisor is the Phase 4 deployment boundary. Docker Compose,
-  nginx fan-out, TCP DB blackholing, and a full five-minute unscaled leak run
-  are not claimed as executed on this machine.
+  and nginx fan-out remain deployment checks; the native TCP proxy now covers
+  the database-blackhole scenario. The proxy control protocol uses
+  `blackhole`, `heal`, `drop`, and `status` commands.
+- The adversarial reconciler settle window is 15 seconds. Four seconds was
+  insufficient because due-order recovery uses exponential backoff
+  (`LEAST(60, 2^(attempts+1))`); the implementation was not weakened.
