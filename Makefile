@@ -1,4 +1,4 @@
-.PHONY: up down seed test check chaos mutate zombie leakcheck adversarial closeout-races load bench demo verify verify-long
+.PHONY: up down seed test check chaos mutate zombie leakcheck adversarial closeout-races load bench panel demo verify verify-long
 
 PYTHON ?= python3
 
@@ -10,7 +10,7 @@ down:
 
 seed:
 	$(PYTHON) -m harness.generator --seed "$${SEED:-1}" --sql /tmp/inventory-seed.sql --world /tmp/inventory-world.json
-	if [ -n "$${DATABASE_URL:-}" ]; then $${PSQL_BIN:-psql} -q "$${DATABASE_URL}" < /tmp/inventory-seed.sql; else docker compose exec -T db psql -q -U inventory -d inventory < /tmp/inventory-seed.sql; fi
+	if [ -n "$${DATABASE_URL:-}" ]; then $${PSQL_BIN:-psql} -q "$${DATABASE_URL}" < /tmp/inventory-seed.sql; else docker compose exec -T db psql -q -U postgres -d inventory < /tmp/inventory-seed.sql; fi
 	if [ -n "$${PAYMENT_DATABASE_URL:-}" ]; then $${PSQL_BIN:-psql} -q "$${PAYMENT_DATABASE_URL}" -c "TRUNCATE payment_charges, payment_cancellations, payment_charge_attempts"; fi
 
 test:
@@ -43,6 +43,9 @@ load:
 
 bench:
 	$(PYTHON) -m harness.alloc_bench --seed "$${SEED:-1}" --carts "$${CARTS:-2000}" --output docs/alloc_report.md
+
+panel:
+	./harness/panel_run.sh $${PANEL_ARGS:-}
 
 demo:
 	./scripts/demo.sh
