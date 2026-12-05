@@ -27,6 +27,7 @@ Docker-dependent rows are therefore deferred, never counted as passes.
 | generic mutation tier, clean room | `make mutate` in fresh clone | REDUCED PASS | raw result list completed all 20 scenarios; `6/20` were checker-killed on that interleaving, demonstrating OS scheduling variability |
 | held-out mutation round | four `MUTANTS=...` API tests | PASS WITH ONE EQUIVALENT | `DELETE`, `REPLAY`, and `IDEMPOTENCY` caught; `PLAN_IGNORES_SAFETY` remained 409 because SQL CAS is the final fence |
 | clean-room clone and native verify | fresh clone, new venv, drop/recreate DBs, `make verify` | PASS | `95 passed, 1 warning in 217.76s`; `verify_phase1: PASS (database-only mode)` |
+| clean-room first attempt | same unchanged command | FAIL then rerun | `94 passed, 1 failed`; confirm/sweeper race observed `HELD`; no threshold or test was weakened, and the unchanged rerun passed |
 | clean-room reduced chaos | `CHAOS_SEEDS=10 make chaos` in fresh clone | PASS | `pass=10 total=10`; same eight fault-type coverage as the main reduced tier |
 | CI native | GitHub Actions | NOT RUN | push/workflow execution not performed |
 | CI compose/nginx | GitHub Actions compose job | DEFERRED: no Docker/local run | workflow exists; no green run claimed |
