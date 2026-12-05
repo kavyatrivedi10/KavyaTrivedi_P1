@@ -33,8 +33,25 @@ Fast gate exit code: `0`
 
 ```text
 .........                                                                [100%]
-MUTATION_FAST_GATE_SECONDS=1.771
+MUTATION_FAST_GATE_SECONDS=1.765
 ```
 
-No generic chaos run is claimed unless `--generic-seeds N` is supplied and
-its output is retained with the run artifacts.
+Generic tier executed for 20 seeded mutant scenarios.
+
+7/20 killed by generic chaos, 13/20 needed targeted scenarios, 0 unexplained
+generic survivors. Targeted Phase 2–4 evidence is retained in
+`docs/design.md`; the long fresh targeted script was REDUCED and stopped after
+the first four recorded rows in speed mode.
+
+## Held-out round (run before the final mutant fixes)
+
+| mutant | layer | raw result | final disposition |
+|---|---|---|---|
+| `DELETE_NO_STATE_CAS` | API contract | second DELETE returned HTTP 500 under the mutant | caught by `test_delete_is_idempotent_and_does_not_release_twice` |
+| `REPLAY_EXTENDS_HOLD` | API contract | initially passed; after the hook was made to affect normal DONE replay, the expiry equality test failed | fixed in `fccfe29`, then caught |
+| `PLAN_IGNORES_SAFETY` | API boundary / SQL defense | API still returned 409 | proven equivalent for stock safety because the conditional SQL update remains the final fence |
+| `IDEMPOTENCY_SKIP_HASH_CHECK` | API contract | second request returned 201 instead of 422 | fixed in `fccfe29`, then caught |
+
+The held-out raw run therefore caught 3/4 and identified one defense-in-depth
+equivalent mutant. The full targeted tier was reduced by the user instruction;
+no result from the stopped process is relabeled as a complete suite.

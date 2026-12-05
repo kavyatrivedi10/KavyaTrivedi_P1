@@ -1,5 +1,12 @@
 # Omnichannel Inventory Reservation & Allocation
 
+An inventory engine that has been attacked: 10/10 reduced seeded chaos runs
+passed, 7/20 generic mutant scenarios were killed by named checker invariants,
+3/4 held-out mutants were caught by named API contracts, and the 300-request
+real-TTL leak run passed with 74 restarts. The full 50-seed run also passed
+(`50/50`), but the reduced 10-seed tier is the submission gate for this speed
+run.
+
 PostgreSQL-coordinated inventory reservation and checkout service for five
 warehouses and 200 stores. Replicas are stateless and identical; the allocator
 is pure and the hard core is row-level compare-and-set plus same-transaction
@@ -17,7 +24,7 @@ ledger evidence.
 8. Native verification evidence: [docs/phase5_evaluation.md](docs/phase5_evaluation.md)
 9. Deliberate cuts and residual risk: [docs/claims.md](docs/claims.md)
 
-## Native quick start
+## Quick start
 
 ```sh
 python3.12 -m venv .venv
@@ -33,6 +40,80 @@ this checkout), applies all inventory and witness migrations, seeds a world,
 runs the checker, and rejects skipped pytest tests. `make chaos` runs the
 seeded scenario harness; `make mutate` runs the fast mutation gate and writes
 [docs/mutation_report.md](docs/mutation_report.md).
+
+For the reduced Phase 5 gate:
+
+```sh
+CHAOS_SEEDS=10 make chaos
+MUTATION_GENERIC_SEEDS=20 make mutate
+```
+
+Expected native verify output ends with `95 passed` and
+`verify_phase1: PASS (database-only mode)`. The clean checker reports I1–I8,
+M1–M4, O1–O3, and A1 as PASS; J1/J2 are explicit
+`SKIPPED_NOT_QUIESCENT` when no event log exists.
+
+## Verified native architecture
+
+```text
+HTTP/load clients -> app1 supervisor (verified) --+
+                 -> app2 supervisor (verified) --+-> PostgreSQL 16 inventory
+                                                +-> PostgreSQL payment witness
+pure allocator <-------------------------------- snapshots
+
+nginx + Docker Compose path: UNVERIFIED in this environment (Docker absent)
+```
+
+## Results
+
+- Healthy chaos: `10/10` reduced gate passed with all eight fault types; the
+  separately executed full run was `50/50` and covered all nine failpoints.
+- Mutation: `7/20` generic seeded scenarios were killed; targeted Phase 2–4
+  evidence is retained in [docs/design.md](docs/design.md). The held-out pass
+  was `3/4`; `PLAN_IGNORES_SAFETY` is proven equivalent at the API boundary
+  because the SQL safety CAS still rejects the request.
+- Allocator: 100.00% of 944 brute-force samples were proven optimal; current
+  DP p50/p95/p99 is `4.713/8.098/8.462 ms` and greedy is
+  `10.856/20.382/20.798 ms`.
+- Fill-rate report: demand `12748`, per-SKU capacity upper bound `1057`, and
+  sampled greedy placement `761`; this is a quality metric, not a safety
+  invariant.
+- Detailed claims and commands are in [docs/claims.md](docs/claims.md) and
+  [docs/phase5_evaluation.md](docs/phase5_evaluation.md).
+
+## How I would defend this
+
+**Why READ COMMITTED?** Single-row predicates are re-evaluated after lock
+waits, so the latest committed row decides the race without SERIALIZABLE
+abort/retry storms. **Why no global lock?** It would serialize unrelated
+SKUs/nodes and cannot fence a paused replica.
+
+**What stops a zombie?** Epoch compare-and-set fences database writes; the
+payment provider is protected separately by deterministic payment references,
+idempotent charge, and cancel-before-release. **Why DB time?** A single
+PostgreSQL clock defines every expiry boundary despite replica clock skew.
+
+**Why node-level holds?** The per-node stock identity and ledger replay are
+exact; the trade-off is a potentially suboptimal waiting cart. **Why exact DP
+and fallback?** Small carts get a proven certificate; the planner falls back
+to the standard greedy set-cover baseline when the exact search budget is
+exceeded. **What does a passing checker not prove?** It does not prove Docker,
+Postgres failover, a real gateway, or untested OS/disk failure behavior.
+
+## Cut list and residual risk
+
+UI (clients may mishandle expiry), auth (trusted callers/tenants are absent),
+real gateway (provider settlement/fraud/refund semantics), multi-region
+(cross-region ordering), per-line splitting beyond fallback (possible
+rejection/suboptimality), post-hold replanning (waiting carts can remain
+suboptimal), hot-SKU sharding (single-row hotspot), Postgres failover (HA
+behavior unverified), Docker/nginx CI (deployment path unverified), and the
+optional dashboard/demo (not run in speed mode).
+
+## Next week
+
+Re-plan within held nodes, shard hot counters, add a real gateway adapter,
+exercise Postgres HA, and tune adaptive sweep intervals.
 
 ## Docker deployment boundary
 

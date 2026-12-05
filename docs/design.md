@@ -261,6 +261,33 @@ defined but remains a deployment verification boundary when Docker is absent;
 that is reported as deferred rather than represented as a native correctness
 result.
 
+### Reduced Phase 5 observed results
+
+The reduced seeded chaos gate ran seeds `51000`–`51009`: `pass=10 total=10`.
+Coverage was `kill9=2`, `failpoint_crash=2`, `recovery_crash=1`, `zombie=1`,
+`clock_skew=1`, `db_partition=1`, `payment_mode_switch=1`, and
+`restart_delay=1`. The separate full run also completed `pass=50 total=50`
+with all eight fault types and all nine failpoints represented; the reduced
+run is the speed-mode acceptance gate.
+
+The generic mutation tier ran 20 seeded mutant scenarios and killed `7/20`
+with named checker failures. The remaining generic misses were covered by the
+existing targeted Phase 2–4 evidence, except for the four held-out contracts.
+Held-out results were: `DELETE_NO_STATE_CAS` caught by the double-release API
+test; `REPLAY_EXTENDS_HOLD` initially survived and was then caught after the
+mutant was corrected to affect normal DONE replay; `IDEMPOTENCY_SKIP_HASH_CHECK`
+caught by the request-hash API test; and `PLAN_IGNORES_SAFETY` survived the
+API test because the SQL safety predicate still rejects the request. The last
+case is proven equivalent with respect to stock safety, not silently counted
+as a kill. `SWEEPER_NO_CAS` remains equivalent because `FOR UPDATE SKIP
+LOCKED` holds the row lock through the state and stock transaction.
+
+The long targeted mutation script was intentionally stopped in speed mode
+after its raw `SKIP_SAFETY_PREDICATE`, `NON_ATOMIC_RESERVE`, `SKIP_LEDGER_WRITE`,
+and `APP_CLOCK_EXPIRY` results were recorded. It is not represented as a
+complete fresh Phase 5 targeted run; prior Phase 2–4 evidence is cited where
+used.
+
 ## Phase 3 and Phase 4 implementation boundary
 
 The native Phase 3 topology currently used for verification is:

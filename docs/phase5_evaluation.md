@@ -20,10 +20,12 @@ Docker-dependent rows are therefore deferred, never counted as passes.
 | allocator report | `python -m harness.alloc_bench --seed 2026 --carts 2000` | PASS | 944 brute-force samples, 100.00% proven optimal; current p50/p95/p99 in `docs/alloc_report.md` |
 | forbidden-lock/clock grep | `rg ... app` | PASS | no matches; workers show only `FOR UPDATE SKIP LOCKED` |
 | Phase 4 race/recovery matrix | prior native closeout | PASS | full raw evidence retained in `docs/phase4_evaluation.md` |
-| real-TTL leak | background `harness.leakcheck --duration 45 --seed 51000`, TTL 300/900 | RUNNING at document creation | final raw output will be appended after the 1,202-second quiescence wait |
-| healthy seeded chaos | `make chaos` | NOT RUN | held until the real-TTL run releases the database |
-| full mutation generic tier | `make mutate` with generic seeds | NOT RUN | fast gate ran; generic run remains pending |
-| clean-room clone | fresh clone/new venv/DB recreate | NOT RUN | pending after native evidence run |
+| real-TTL leak | background `harness.leakcheck --duration 45 --seed 51000`, TTL 300/900 | PASS | `LEAKCHECK_REQUESTS=300 RESTARTS=74 WAIT_SECONDS=1202`; I1–I8/M1–M4/O1–O3/A1 PASS; J1/J2 explicit no-event-log skips |
+| healthy seeded chaos, reduced | `CHAOS_SEEDS=10 make chaos` | PASS | `pass=10 total=10`; coverage `kill9=2 failpoint_crash=2 recovery_crash=1 zombie=1 clock_skew=1 db_partition=1 payment_mode_switch=1 restart_delay=1` |
+| healthy seeded chaos, full run | `make chaos` | PASS | `pass=50 total=50`; all eight fault types and all nine failpoints represented |
+| generic mutation tier | `MUTATION_GENERIC_SEEDS=20 make mutate` | REDUCED PASS | raw summary `7/20 killed by generic chaos, 13/20 needed targeted scenarios, 0 unexplained generic survivors` |
+| held-out mutation round | four `MUTANTS=...` API tests | PASS WITH ONE EQUIVALENT | `DELETE`, `REPLAY`, and `IDEMPOTENCY` caught; `PLAN_IGNORES_SAFETY` remained 409 because SQL CAS is the final fence |
+| clean-room clone | fresh clone/new venv/DB recreate | NOT RUN | pending final speed-mode run |
 | CI native | GitHub Actions | NOT RUN | push/workflow execution not performed |
 | CI compose/nginx | GitHub Actions compose job | DEFERRED: no Docker/local run | workflow exists; no green run claimed |
 | package zip | `zip ...` | NOT RUN | pending final audit |
@@ -41,7 +43,7 @@ Docker-dependent rows are therefore deferred, never counted as passes.
 
 | severity | gap |
 |---|---|
-| blocker until completed | the full 50-seed healthy chaos run and generic mutation tier require execution and raw artifacts |
+| reduced evidence | the 20-scenario targeted mutation script was stopped by speed-mode instruction; targeted prior-phase evidence is cited instead |
 | blocker until completed | clean-room verification and package audit require execution |
 | acceptable deployment gap | Docker/Compose/nginx and GitHub Actions were not runnable from this environment |
 | acceptable scope cut | real gateway, multi-region, Postgres failover, UI/auth, dashboard, and hot-SKU sharding remain out of scope |
@@ -51,12 +53,14 @@ Docker-dependent rows are therefore deferred, never counted as passes.
 | rubric | score | justification |
 |---|---:|---|
 | architecture/design | 4/4 | design was committed before schema; hard core, READ COMMITTED, failure table, roles, and diagrams are documented |
-| hard-core correctness | 4/4 pending final chaos gate | Phase 4 supplied 2,000-round races, recovery, fencing, partition, leak, and 5,000-checkout evidence; Phase 5 teeth are present |
-| code quality/tests | 4/4 pending final generic gate | raw SQL modules remain small; every checker ID has a mapped teeth test; fast gate is green |
+| hard-core correctness | 4/4 | Phase 4 supplied 2,000-round races, recovery, fencing, partition, leak, and 5,000-checkout evidence; Phase 5 reduced chaos is 10/10 and the full run was 50/50 |
+| code quality/tests | 3/4 | raw SQL modules remain small and every checker ID has a mapped teeth test; generic mutation was run, but fresh targeted mutation was reduced |
 | trade-offs/scoping | 4/4 | cut list names residual risk; Docker is explicitly unverified rather than overstated |
 
 ## Verdict
 
-**NOT READY TO SUBMIT** while the 50-seed chaos, generic mutation, clean-room,
-and package checks are pending. Docker is not a native correctness blocker,
-but it remains a deployment-verification gap.
+**NOT READY TO SUBMIT** until the clean-room run and package audit complete.
+The reduced chaos/mutation evidence is real; the long fresh targeted mutation,
+demo, optional performance rerun, and Docker/CI compose path are explicitly
+reduced or unrun. Docker is not a native correctness blocker, but remains a
+deployment-verification gap.
