@@ -1,6 +1,8 @@
 from decimal import Decimal
 from uuid import uuid4
 
+import psycopg
+
 from harness.invariants import check_i8_safety_stock, check_m4_payment_amount
 
 
