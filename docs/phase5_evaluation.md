@@ -119,3 +119,30 @@ reduced chaos/mutation evidence and clean-room run are real; the long fresh
 targeted mutation, demo/dashboard, optional performance rerun, and Docker/CI
 compose path are explicitly reduced or unrun. Docker is not a native
 correctness blocker, but remains a deployment-verification gap.
+
+## Final submission-pass addendum
+
+The final-pass implementation work is committed in `9488bab`, `558f573`,
+`0282528`, `d624197`, and `429a4a6`, all authored by Kavya Trivedi. Raw
+environment output from this run:
+
+```text
+docker --version: zsh: command not found: docker
+docker compose version: zsh: command not found: docker
+Python 3.12.16
+pg_isready: zsh: command not found: pg_isready
+```
+
+Observed non-DB checks:
+
+```text
+13 passed
+ruff check app harness tests: All checks passed!
+flake8 app harness tests --ignore=E501,W503,W504: no output
+```
+
+The allocator report was rerun with seed 1 and 200 carts: 171 solvable carts,
+100.00% proven optimal, exact ours no worse than nearest on 171/171 carts, and
+the W1/S7/W2 worked example shows nearest 2 shipments versus greedy/exact 1.
+The live Postgres route tests, Docker Compose, panel, CI, and full verification
+were not run in this environment and remain NOT VERIFIED.
