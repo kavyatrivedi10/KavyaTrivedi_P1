@@ -57,8 +57,9 @@ if [[ "$DB_ONLY" == 1 ]]; then
   export APP_DATABASE_URL="${APP_DATABASE_URL:-$(dsn_with_user app_rw "$DATABASE_URL")}"
   export PROVIDER_DATABASE_URL="${PROVIDER_DATABASE_URL:-$(dsn_with_user provider_rw "$PAYMENT_DATABASE_URL")}"
   export PAYMENT_SCHEMA_READY=1
-  export CHECKER_DATABASE_URL="${CHECKER_DATABASE_URL:-$(dsn_with_user checker_ro "$DATABASE_URL")}"
-  export CHECKER_PAYMENT_DATABASE_URL="${CHECKER_PAYMENT_DATABASE_URL:-$(dsn_with_user checker_ro "$PAYMENT_DATABASE_URL")}"
+  CHECKER_DATABASE_URL="${CHECKER_DATABASE_URL:-$(dsn_with_user checker_ro "$DATABASE_URL")}"
+  CHECKER_PAYMENT_DATABASE_URL="${CHECKER_PAYMENT_DATABASE_URL:-$(dsn_with_user checker_ro "$PAYMENT_DATABASE_URL")}"
+  export PAYMENT_SEED="${PAYMENT_SEED:-phase4}"
   export ENABLE_TEST_ENDPOINTS=1
   # The full integration suite includes a 500-request idempotency fan-in.
   # Keep the verification hold alive for that workload; expiry tests set

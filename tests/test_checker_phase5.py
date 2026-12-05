@@ -5,9 +5,14 @@ from harness.invariants import check_i8_safety_stock, check_m4_payment_amount
 
 
 def test_i8_fails_when_available_is_below_safety(db_connection) -> None:
-    db_connection.execute("UPDATE stock SET available = safety - 1 WHERE sku='sku-1' AND node='node-a'")
-    result = check_i8_safety_stock(db_connection)
-    assert result.passed is False
+    db_connection.execute("BEGIN")
+    try:
+        db_connection.execute('ALTER TABLE stock DROP CONSTRAINT "stock_check"')
+        db_connection.execute("UPDATE stock SET available = safety - 1 WHERE sku='sku-1' AND node='node-a'")
+        result = check_i8_safety_stock(db_connection)
+        assert result.passed is False
+    finally:
+        db_connection.rollback()
 
 
 def test_m4_rejects_witness_amount_corruption(db_connection) -> None:
@@ -40,8 +45,8 @@ def test_m4_rejects_witness_amount_corruption(db_connection) -> None:
 
 
 def test_m4_rejects_charge_amount_different_from_requested(db_connection) -> None:
-    reservation_id = str(uuid.uuid4())
-    order_id = str(uuid.uuid4())
+    reservation_id = str(uuid4())
+    order_id = str(uuid4())
     db_connection.execute(
         "INSERT INTO reservations (id, cart_id, state, expires_at, plan_json) "
         "VALUES (%s, 'm4-ref-mismatch', 'CONFIRMED', now(), '{}'::jsonb)",
