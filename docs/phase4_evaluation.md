@@ -26,7 +26,7 @@ Phase 5 work was started.
 | scaled leak | `python -m harness.leakcheck --duration 60 --seed 9600` | PASS | `LEAKCHECK_REQUESTS=431 RESTARTS=91 WAIT_SECONDS=6`; all safety/ledger/payment/order/saga checks PASS. |
 | unscaled leak | `RESERVATION_TTL_SECONDS=300 MAX_UNKNOWN_SECONDS=900 python -m harness.leakcheck --duration 1 --seed 9700` | PASS | `LEAKCHECK_REQUESTS=10 RESTARTS=1 WAIT_SECONDS=1202`; all executed checks PASS. |
 | adversarial provider modes | `python -m harness.payment_adversarial --requests 1000 --concurrency 100 --seed 10000 --kill-mode lost_reply` | PASS | All five checker exits 0 at 30s settle; lost-reply kill reported `killed_midway=true`. |
-| Docker compose/nginx | `docker compose up --build -d` | DEFERRED: no Docker | Docker is not installed on this machine; no Docker claim is made. |
+| Docker compose/nginx | `docker compose up --build -d` | NOT RUN: Docker unavailable | Docker is not installed on this machine; no Docker claim is made. |
 
 Settled adversarial order-state output:
 
