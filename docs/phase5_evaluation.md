@@ -102,7 +102,7 @@ verify_phase1: PASS (database-only mode)
 {"coverage": {"clock_skew": 1, "db_partition": 1, "failpoint_crash": 2, "kill9": 2, "payment_mode_switch": 1, "recovery_crash": 1, "restart_delay": 1, "zombie": 1}, "pass": 10, "total": 10}
 ```
 
-Docker/CI raw status:
+Docker/CI raw status from the prior native run:
 
 ```text
 docker --version
@@ -116,9 +116,9 @@ DEFERRED: no Docker
 
 **NOT READY TO SUBMIT** under the original full Phase 5 acceptance bar. The
 reduced chaos/mutation evidence and clean-room run are real; the long fresh
-targeted mutation, demo/dashboard, optional performance rerun, and Docker/CI
-compose path are explicitly reduced or unrun. Docker is not a native
-correctness blocker, but remains a deployment-verification gap.
+targeted mutation, demo/dashboard, optional performance rerun, and CI run are
+explicitly reduced or unrun. Docker Compose and nginx were verified in the
+follow-up below; Docker is not a native correctness blocker.
 
 ## Final submission-pass addendum
 
@@ -144,5 +144,46 @@ flake8 app harness tests --ignore=E501,W503,W504: no output
 The allocator report was rerun with seed 1 and 200 carts: 171 solvable carts,
 100.00% proven optimal, exact ours no worse than nearest on 171/171 carts, and
 the W1/S7/W2 worked example shows nearest 2 shipments versus greedy/exact 1.
-The live Postgres route tests, Docker Compose, panel, CI, and full verification
-were not run in this environment and remain NOT VERIFIED.
+The live Postgres route tests, panel, CI, and full verification were not run in
+that native environment and remain NOT VERIFIED there.
+
+## Docker follow-up verification (2026-12-05)
+
+Docker Desktop was installed per-user and started locally. The first real
+compose boot exposed two integration defects: the application imported `httpx`
+without declaring it as a runtime dependency, and the nginx Alpine healthcheck
+used `localhost`, which resolved to IPv6 on this host. Both were fixed in the
+working tree and verified by rebuilding the images.
+
+Raw environment output:
+
+```text
+Docker version 29.10.1, build c48360f
+Docker Compose version v5.8.1
+Python 3.12.16 (.venv)
+Server=29.10.1 Context=docker-desktop
+```
+
+Raw service result:
+
+```text
+app1           Up (healthy)
+app2           Up (healthy)
+db             Up (healthy)
+mock-payment   Up (healthy)
+nginx          Up (healthy) 0.0.0.0:8080->80/tcp
+migrate-seed   Exited (0)
+```
+
+Twenty requests to `curl localhost:8080/healthz` returned HTTP 200; the
+responses alternated between `{"replica_id":"app1"}` and
+`{"replica_id":"app2"}` (10 each). A real POST to `/reservations` returned
+201 with `ledger_watermark: 1`, followed by DELETE returning 200 and
+`{"state":"RELEASED"}`. The checker run in the app image passed I1-I8,
+I6-I7, M1-M4, O1-O3, and A1; J1/J2 explicitly reported
+`SKIPPED_NOT_QUIESCENT` because no event-log/load evidence was supplied.
+The compose log scan returned no `error`, `traceback`, `fatal`, `exception`,
+or `failed` lines.
+
+The Docker deployment boundary is therefore no longer deferred. GitHub Actions
+and the long panel workloads remain unrun and are still listed as gaps above.

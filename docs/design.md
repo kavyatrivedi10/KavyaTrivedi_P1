@@ -18,8 +18,10 @@ client -> nginx:8080 -> app1/app2
 ```
 
 The native supervisor runs the same topology on ports 8001, 8002, and 8003.
-Compose has the same intended topology, but Docker was unavailable for this
-submission and is marked NOT VERIFIED.
+Compose runs PostgreSQL 16, the migration/seed job, two identical app
+replicas, the mock payment provider, and nginx. This topology was booted and
+health-checked locally with Docker Desktop; the one-shot migration/seed job
+exits successfully before the application services start.
 
 ## 3. Data model and constraints
 
@@ -81,4 +83,7 @@ Compose uses a one-shot migration/seed service and explicit `app_rw`,
 mutants require `TEST_MODE=1`; default compose services do not set it.
 Reservation DELETE and every other mutating test/admin route still require an
 `Idempotency-Key`; the release operation itself remains a database
-compare-and-set.
+compare-and-set. The nginx container healthcheck targets `127.0.0.1` because
+the Alpine image may resolve `localhost` to IPv6 while nginx is listening on
+the IPv4 loopback. The runtime image declares `httpx` explicitly because the
+payment client is imported by the application process.

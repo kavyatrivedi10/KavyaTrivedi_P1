@@ -67,7 +67,8 @@ HTTP/load clients -> app1 supervisor (verified) --+
                                                 +-> PostgreSQL payment witness
 pure allocator <-------------------------------- snapshots
 
-nginx + Docker Compose path: UNVERIFIED in this environment (Docker absent)
+nginx + Docker Compose path: verified locally with Docker Desktop; see the
+latest phase evaluation for the raw boot, health, fan-out, and log evidence.
 ```
 
 ## Results
@@ -125,9 +126,10 @@ exercise Postgres HA, and tune adaptive sweep intervals.
 ## Docker deployment boundary
 
 `docker-compose.yml`, nginx, and the two-replica topology are defined for
-deployment. Docker was unavailable in the native verification environment, so
-compose boot and nginx fan-out are reported as deferred in the evaluation; no
-Docker result is represented as a native correctness result.
+deployment. A local Docker Desktop run verified compose boot, healthy
+PostgreSQL/app/payment/nginx services, nginx fan-out to both app replicas, and
+an end-to-end reservation/release request. These deployment observations are
+reported separately from native correctness results.
 
 The implementation contract is in [AGENTS.md](AGENTS.md). Architecture and
 deliberate decisions are tracked in [docs/design.md](docs/design.md).
