@@ -17,7 +17,10 @@ from psycopg import Connection
 DATABASE_URL = os.getenv(
     "DATABASE_URL", "postgresql://inventory:inventory@localhost:5432/inventory"
 )
-PAYMENT_DATABASE_URL = os.getenv("PAYMENT_DATABASE_URL", DATABASE_URL.rsplit("/", 1)[0] + "/inventory_payments")
+PAYMENT_DATABASE_URL = os.getenv(
+    "CHECKER_PAYMENT_DATABASE_URL",
+    os.getenv("PAYMENT_DATABASE_URL", DATABASE_URL.rsplit("/", 1)[0] + "/inventory_payments"),
+)
 
 
 @dataclass(frozen=True)
@@ -27,6 +30,35 @@ class CheckResult:
     details: str
     check_id: str = ""
     duration_ms: float = 0.0
+
+
+CHECK_IDS = {
+    "I1 identity": "I1",
+    "I2 nonnegative counters": "I2",
+    "I3 ledger replay": "I3",
+    "I4 active reserved lines": "I4",
+    "I5 confirmed sold lines": "I5",
+    "I8 safety stock": "I8",
+    "I6 expired HELD": "I6",
+    "I7 reservation ledger": "I7",
+    "J1 justified rejection": "J1",
+    "J2 runtime errors": "J2",
+    "M1 payment witness": "M1",
+    "M2 unique payment refs": "M2",
+    "M3 deterministic payment ref": "M3",
+    "M4 payment amount": "M4",
+    "O1 order stock": "O1",
+    "O2 saga quiescence": "O2",
+    "O3 recovery takeover uniqueness": "O3",
+    "A1 allocation plans": "A1",
+}
+
+
+def _tag(results: list[CheckResult]) -> list[CheckResult]:
+    return [
+        CheckResult(result.name, result.passed, result.details, CHECK_IDS[result.name], result.duration_ms)
+        for result in results
+    ]
 
 
 def _details(rows: list[tuple[Any, ...]]) -> str:
@@ -585,7 +617,7 @@ def run_checks(connection: Connection) -> list[CheckResult]:
 
 
 def run_all_checks(connection: Connection, event_log: str | None = None) -> list[CheckResult]:
-    return run_checks(connection) + [
+    return _tag(run_checks(connection) + [
         check_i6_expired_held(connection),
         check_i7_reservation_ledger(connection),
         check_j1_justified_rejections(connection, event_log),
@@ -598,7 +630,7 @@ def run_all_checks(connection: Connection, event_log: str | None = None) -> list
         check_o2_saga_quiescence(connection),
         check_o3_recovery_takeover_uniqueness(connection),
         check_a1_allocation_plans(connection),
-    ]
+    ])
 
 
 def main() -> int:
