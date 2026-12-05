@@ -1,0 +1,17 @@
+{
+  "checker_exit": 0,
+  "checker_failures": [],
+  "checker_tail": [
+    "PASS O1 order stock: 0 offending rows",
+    "PASS O2 saga quiescence: 0 offending rows",
+    "PASS O3 recovery takeover uniqueness: 0 offending rows",
+    "PASS A1 allocation plans: 0 offending rows",
+    "CHECKER_JSON {\"checks\": [{\"duration_ms\": 0.095, \"id\": \"I1\", \"name\": \"I1 identity\", \"offending_count\": 0, \"samples\": [], \"status\": \"PASS\"}, {\"duration_ms\": 0.005, \"id\": \"I2\", \"name\": \"I2 nonnegative counters\", \"offending_count\": 0, \"samples\": [], \"status\": \"PASS\"}, {\"duration_ms\": 0.002, \"id\": \"I3\", \"name\": \"I3 ledger replay\", \"offending_count\": 0, \"samples\": [], \"status\": \"PASS\"}, {\"duration_ms\": 0.001, \"id\": \"I4\", \"name\": \"I4 active reserved lines\", \"offending_count\": 0, \"samples\": [], \"status\": \"PASS\"}, {\"duration_ms\": 0.001, \"id\": \"I5\", \"name\": \"I5 confirmed sold lines\", \"offending_count\": 0, \"samples\": [], \"status\": \"PASS\"}, {\"duration_ms\": 0.001, \"id\": \"I8\", \"name\": \"I8 safety stock\", \"offending_count\": 0, \"samples\": [], \"status\": \"PASS\"}, {\"duration_ms\": 0.001, \"id\": \"I6\", \"name\": \"I6 expired HELD\", \"offending_count\": 0, \"samples\": [], \"status\": \"PASS\"}, {\"duration_ms\": 0.001, \"id\": \"I7\", \"name\": \"I7 reservation ledger\", \"offending_count\": 0, \"samples\": [], \"status\": \"PASS\"}, {\"duration_ms\": 0.002, \"id\": \"J1\", \"name\": \"J1 justified rejection\", \"offending_count\": null, \"samples\": [], \"status\": \"SKIPPED_NOT_QUIESCENT\"}, {\"duration_ms\": 0.002, \"id\": \"J2\", \"name\": \"J2 runtime errors\", \"offending_count\": null, \"samples\": [], \"status\": \"SKIPPED_NOT_QUIESCENT\"}, {\"duration_ms\": 0.001, \"id\": \"M1\", \"name\": \"M1 payment witness\", \"offending_count\": 0, \"samples\": [], \"status\": \"PASS\"}, {\"duration_ms\": 0.001, \"id\": \"M2\", \"name\": \"M2 unique payment refs\", \"offending_count\": 0, \"samples\": [], \"status\": \"PASS\"}, {\"duration_ms\": 0.001, \"id\": \"M3\", \"name\": \"M3 deterministic payment ref\", \"offending_count\": 0, \"samples\": [], \"status\": \"PASS\"}, {\"duration_ms\": 0.001, \"id\": \"M4\", \"name\": \"M4 payment amount\", \"offending_count\": 0, \"samples\": [], \"status\": \"PASS\"}, {\"duration_ms\": 0.001, \"id\": \"O1\", \"name\": \"O1 order stock\", \"offending_count\": 0, \"samples\": [], \"status\": \"PASS\"}, {\"duration_ms\": 0.001, \"id\": \"O2\", \"name\": \"O2 saga quiescence\", \"offending_count\": 0, \"samples\": [], \"status\": \"PASS\"}, {\"duration_ms\": 0.002, \"id\": \"O3\", \"name\": \"O3 recovery takeover uniqueness\", \"offending_count\": 0, \"samples\": [], \"status\": \"PASS\"}, {\"duration_ms\": 0.001, \"id\": \"A1\", \"name\": \"A1 allocation plans\", \"offending_count\": 0, \"samples\": [], \"status\": \"PASS\"}], \"exit_code\": 0}"
+  ],
+  "elapsed_seconds": 6.761,
+  "failpoint": "after_start",
+  "fault_type": "kill9",
+  "hit": true,
+  "seconds": 4.93,
+  "seed": 51000
+}

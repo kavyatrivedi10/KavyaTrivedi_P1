@@ -1,0 +1,17 @@
+{
+  "constraint": "at most one replica is down or paused at once",
+  "faults": [
+    {
+      "offset_ms": 1395,
+      "parameters": {
+        "failpoint": "after_start",
+        "payment_mode": "normal"
+      },
+      "target": "app1",
+      "type": "kill9"
+    }
+  ],
+  "mutant": null,
+  "requests": 40,
+  "seed": 51000
+}
