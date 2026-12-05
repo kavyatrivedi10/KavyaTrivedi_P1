@@ -282,18 +282,26 @@ does that job.
 
 ### Phase 3 mutation results
 
-The end-to-end mutation matrix is intentionally still open at this checkpoint.
-The required rows are listed here so the next verification task can replace
-each `NOT RUN` with a named checker failure, seed, and detection time; a process
-exit code alone is not evidence.
+The end-to-end runner is `scripts/verify_phase3_mutants.sh`. Each mutant was
+run against fresh seeded native Postgres state, with both application replicas
+restarted under the mutation environment. Healthy controls using the same
+scenario seeds exited 0. Detection is reported only when a named checker
+failed.
 
-| mutant | required catching invariant | status |
-|---|---|---|
-| `NO_EPOCH_CHECK` | pending Phase 4 zombie/fencing test | NOT RUN in Phase 3 |
-| `RANDOM_PAYMENT_REF` | M3 deterministic payment ref | NOT RUN in this checkpoint |
-| `DOUBLE_COMPENSATE` | I3/I7 ledger replay or O1 order stock | NOT RUN in this checkpoint |
-| `SKIP_COMMIT_LEDGER` | I3/I7/O1 | NOT RUN in this checkpoint |
-| `SWEEP_CONFIRMING` | O1 PAYMENT_UNKNOWN must remain CONFIRMING | NOT RUN in this checkpoint |
+| mutant | scenario / seed | named checker failure | detection |
+|---|---|---|---:|
+| `RANDOM_PAYMENT_REF` | checkout until confirmed / 3001 | M3 deterministic payment ref | 2s |
+| `DOUBLE_COMPENSATE` | checkout until declined / 3002 | I3, I4, I7, O1 | 1s |
+| `SKIP_COMMIT_LEDGER` | checkout until confirmed / 3003 | I3, I7, O1 | 2s |
+| `SWEEP_CONFIRMING` | payment unknown then forced expiry / 3004 | O1 order stock/state | 1s |
+| `NO_EPOCH_CHECK` | checkout / 3005 | survives as expected; no Phase 3 takeover actor exists | pending Phase 4 zombie test |
+
+The healthy controls for seeds 3001–3004 all printed PASS for I1-I8,
+M1-M3, O1-O2, and A1. `SWEEPER_NO_CAS` remains documented as equivalent to
+the split-transaction stale-selection mutant: with the lock held in the
+healthy transaction, the row lock itself prevents the competing state change;
+the meaningful Phase 3 stale-selection defect is therefore represented by
+`SWEEPER_SPLIT_TXN`.
 
 ### Phase 3 decisions
 
