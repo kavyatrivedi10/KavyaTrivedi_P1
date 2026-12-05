@@ -38,9 +38,14 @@ def start(name: str, overrides: dict[str, str] | None = None) -> None:
     env = os.environ.copy()
     env.update(overrides or {})
     if name != "payment":
+        if env.get("APP_DATABASE_URL"):
+            env["DATABASE_URL"] = env["APP_DATABASE_URL"]
         env["REPLICA_ID"] = f"replica-{port}"
         module = "app.main:app"
     else:
+        if env.get("PROVIDER_DATABASE_URL"):
+            env["PAYMENT_DATABASE_URL"] = env["PROVIDER_DATABASE_URL"]
+            env["PAYMENT_SCHEMA_READY"] = "1"
         module = "harness.mock_payment.server:app"
     log = (LOG_DIR / f"supervisor-{name}.log").open("ab")
     process = subprocess.Popen(

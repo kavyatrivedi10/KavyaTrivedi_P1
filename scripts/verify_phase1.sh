@@ -45,6 +45,19 @@ if [[ "$DB_ONLY" == 1 ]]; then
   need_command curl
   export PAYMENT_DATABASE_URL="${PAYMENT_DATABASE_URL:-${DATABASE_URL%/*}/inventory_payments}"
   ./scripts/ensure_payment_db.sh
+  ./scripts/setup_roles.sh
+  dsn_with_user() {
+    local user="$1" dsn="$2"
+    if [[ "$dsn" == *'@'* ]]; then
+      echo "$dsn" | sed -E "s#(postgresql(\+[^:]*)?://)[^@]+@#\1${user}@#"
+    else
+      echo "${dsn%%://*}://${user}@${dsn#*://}"
+    fi
+  }
+  export APP_DATABASE_URL="${APP_DATABASE_URL:-$(dsn_with_user app_rw "$DATABASE_URL")}"
+  export PROVIDER_DATABASE_URL="${PROVIDER_DATABASE_URL:-$(dsn_with_user provider_rw "$PAYMENT_DATABASE_URL")}"
+  export CHECKER_DATABASE_URL="${CHECKER_DATABASE_URL:-$(dsn_with_user checker_ro "$DATABASE_URL")}"
+  export CHECKER_PAYMENT_DATABASE_URL="${CHECKER_PAYMENT_DATABASE_URL:-$(dsn_with_user checker_ro "$PAYMENT_DATABASE_URL")}"
   export ENABLE_TEST_ENDPOINTS=1
   # The full integration suite includes a 500-request idempotency fan-in.
   # Keep the verification hold alive for that workload; expiry tests set
@@ -86,6 +99,7 @@ for migration in app/migrations/*.sql; do
 done
 if [[ "$DB_ONLY" == 1 ]]; then
   "$PSQL_BIN" "$PAYMENT_DATABASE_URL" -v ON_ERROR_STOP=1 -f harness/mock_payment/001_init.sql
+  "$PSQL_BIN" "$PAYMENT_DATABASE_URL" -v ON_ERROR_STOP=1 -f harness/mock_payment/002_amount_attempts.sql
 fi
 run_psql -c '\dt'
 for table in stock stock_ledger reservations idempotency sagas orders; do
@@ -135,7 +149,7 @@ SELECT sku, SUM(initial) AS units FROM stock GROUP BY sku ORDER BY units DESC, s
 SQL
 
 echo "== Step 3: clean checker =="
-"$python_cmd" -m harness.invariants
+  DATABASE_URL="$CHECKER_DATABASE_URL" PAYMENT_DATABASE_URL="$CHECKER_PAYMENT_DATABASE_URL" "$python_cmd" -m harness.invariants
 
 echo "== Steps 4-6: adversarial, schema, and CAS tests =="
 test_output="$tmp_dir/pytest-targeted.txt"
