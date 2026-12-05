@@ -142,26 +142,42 @@ def greedy_baseline(
     by_sku: dict[str, list[StockSnapshot]] = {}
     for row in stocks:
         by_sku.setdefault(row.sku, []).append(row)
-    quantities = {line.sku: line.qty for line in lines}
-    used: set[str] = set()
+    line_keys = [(line.sku, line.qty) for line in lines]
+    uncovered = set(range(len(line_keys)))
+    cover: dict[str, set[int]] = {}
+    for node_name in node_by_id:
+        cover[node_name] = {
+            index
+            for index, (sku, qty) in enumerate(line_keys)
+            if any(row.node == node_name and row.online_capacity >= qty for row in by_sku.get(sku, ()))
+        }
+    selected: list[str] = []
+    while uncovered:
+        candidates = [node for node in node_by_id if cover[node] & uncovered]
+        if not candidates:
+            return None
+        chosen_node = min(
+            candidates,
+            key=lambda node: (
+                -(len(cover[node] & uncovered)),
+                _distance(node_by_id[node], customer_x, customer_y),
+                node,
+            ),
+        )
+        selected.append(chosen_node)
+        uncovered -= cover[chosen_node]
+
     allocations: list[PlanLine] = []
     for line in lines:
         candidates = [
-            row for row in by_sku.get(line.sku, [])
-            if row.online_capacity >= line.qty and row.node in node_by_id
+            row for row in by_sku.get(line.sku, ())
+            if row.node in selected and row.online_capacity >= line.qty
         ]
-        if not candidates:
-            return None
         chosen = min(
             candidates,
-            key=lambda row: (
-                0 if row.node in used else 1,
-                _distance(node_by_id[row.node], customer_x, customer_y),
-                row.node,
-            ),
+            key=lambda row: (_distance(node_by_id[row.node], customer_x, customer_y), row.node),
         )
         allocations.append(PlanLine(line.sku, chosen.node, line.qty))
-        used.add(chosen.node)
     chosen_json = tuple({"sku": x.sku, "node": x.node, "qty": x.qty} for x in allocations)
     return Plan(
         lines=tuple(allocations),

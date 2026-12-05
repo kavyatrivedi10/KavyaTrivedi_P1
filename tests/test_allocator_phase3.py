@@ -73,6 +73,20 @@ def test_property_dp_is_no_worse_than_greedy(capacities) -> None:
         assert len({line.node for line in optimal.lines}) <= len({line.node for line in baseline.lines})
 
 
+def test_greedy_baseline_selects_nodes_by_uncovered_line_coverage() -> None:
+    lines = [CartLine("a", 1), CartLine("b", 1), CartLine("c", 1)]
+    nodes = [Node("near", 0, 0), Node("cover-two", 10, 0), Node("far", 20, 0)]
+    stocks = [
+        StockSnapshot("a", "near", 1, 0),
+        StockSnapshot("a", "cover-two", 1, 0),
+        StockSnapshot("b", "cover-two", 1, 0),
+        StockSnapshot("c", "far", 1, 0),
+    ]
+    result = greedy_baseline(lines, stocks, nodes)
+    assert result is not None
+    assert {line.node for line in result.lines} == {"cover-two", "far"}
+
+
 def test_exact_dp_matches_small_bruteforce() -> None:
     lines = [CartLine("A", 1), CartLine("B", 1), CartLine("C", 1)]
     nodes = [Node("N0", 0, 0), Node("N1", 3, 0), Node("N2", 7, 0)]
