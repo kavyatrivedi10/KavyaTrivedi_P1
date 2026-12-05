@@ -23,7 +23,7 @@ available through the compose stack.
 | 6 Docker checker | `docker compose run --rm --no-deps ... python -m harness.invariants` | PASS with explicit checker skips | I1-I8, M1-M4, O1-O3, A1 passed; J1/J2 reported `SKIPPED_NOT_QUIESCENT`; exit code 0. |
 | 6 fast panel | `make panel PANEL_ARGS=--fast` through nginx | FAIL / REDUCED | Load and checker invariants passed, but replay scoreboard was not identical for every sampled terminal response (`REPLAY_IDENTICAL=105/194` in the latest run). |
 | 7 document audit | `wc -w docs/design.md README.md`; grep and manual review | PASS | `docs/design.md` is 697 words; diagram matches compose services. README numbers now cite saved evidence; CI and full panel remain disclosed gaps. |
-| 8 package | `zip -qrFS KavyaTrivedi_P1.zip . -x '.venv/*' 'logs/*' ...` | PASS | Archive contains `.git`, excludes `.venv` and `logs`, and is 779K / 452 files. |
+| 8 package | `zip -qrFS KavyaTrivedi_P1.zip . -x '.venv/*' 'logs/*' ...` | PASS | Archive contains `.git`, excludes `.venv` and root `logs/`, and is about 799K / 468 files. |
 | 8 author/history | `git log --format='%h %an <%ae>'` | PASS | Commits are authored by Kavya Trivedi; design commit `44687f5` precedes schema commit `1723ffc`. |
 
 ## Defects found and fixed
