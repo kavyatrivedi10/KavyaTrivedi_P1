@@ -60,6 +60,57 @@ Docker-dependent rows are therefore deferred, never counted as passes.
 | code quality/tests | 3/4 | raw SQL modules remain small and every checker ID has a mapped teeth test; generic mutation was run, but fresh targeted mutation was reduced |
 | trade-offs/scoping | 4/4 | cut list names residual risk; Docker is explicitly unverified rather than overstated |
 
+## Raw output excerpts
+
+Healthy reduced chaos:
+
+```text
+{"coverage": {"clock_skew": 1, "db_partition": 1, "failpoint_crash": 2, "kill9": 2, "payment_mode_switch": 1, "recovery_crash": 1, "restart_delay": 1, "zombie": 1}, "pass": 10, "total": 10}
+```
+
+Healthy full run executed before speed-mode closeout:
+
+```text
+{"coverage": {"clock_skew": 6, "db_partition": 6, "failpoint_crash": 7, "kill9": 7, "payment_mode_switch": 6, "recovery_crash": 6, "restart_delay": 6, "zombie": 6}, "pass": 50, "total": 50}
+FAILPOINT_COVERAGE {after_allocate:5, after_payment:6, after_start:9, before_allocate:3, before_confirm:3, before_payment:3, during_compensation:7, during_reconcile:2, during_recovery_resume:12}
+```
+
+Generic mutation and shrinker:
+
+```text
+.........                                                                [100%]
+MUTATION_FAST_GATE_SECONDS=1.765
+GENERIC_MUTATION_RESULTS ... 20 seeded scenarios completed ...
+7/20 killed by generic chaos, 13/20 needed targeted scenarios, 0 unexplained generic survivors.
+SHRINK before_events=1 after_events=1 before_requests=40 after_requests=20 min=chaos_runs/51003.min.json
+```
+
+Real-TTL leak:
+
+```text
+LEAKCHECK_REQUESTS=300 RESTARTS=74 WAIT_SECONDS=1202
+PASS I1 identity ... PASS M4 payment amount ... PASS O3 recovery takeover uniqueness ... PASS A1 allocation plans
+CHECKER_JSON ... "exit_code": 0
+```
+
+Clean-room native gate and reduced chaos:
+
+```text
+95 passed, 1 warning in 217.76s (0:03:37)
+verify_phase1: PASS (database-only mode)
+{"coverage": {"clock_skew": 1, "db_partition": 1, "failpoint_crash": 2, "kill9": 2, "payment_mode_switch": 1, "recovery_crash": 1, "restart_delay": 1, "zombie": 1}, "pass": 10, "total": 10}
+```
+
+Docker/CI raw status:
+
+```text
+docker --version
+zsh: command not found: docker
+docker compose version
+zsh: command not found: docker
+DEFERRED: no Docker
+```
+
 ## Verdict
 
 **NOT READY TO SUBMIT** under the original full Phase 5 acceptance bar. The
