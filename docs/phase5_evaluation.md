@@ -30,7 +30,7 @@ Docker-dependent rows are therefore deferred, never counted as passes.
 | clean-room reduced chaos | `CHAOS_SEEDS=10 make chaos` in fresh clone | PASS | `pass=10 total=10`; same eight fault-type coverage as the main reduced tier |
 | CI native | GitHub Actions | NOT RUN | push/workflow execution not performed |
 | CI compose/nginx | GitHub Actions compose job | DEFERRED: no Docker/local run | workflow exists; no green run claimed |
-| package zip | final explicit package command | NOT RUN | packaging is the remaining final action |
+| package zip | `zip -r -q KavyaTrivedi_P1.zip ...`; `unzip -l` | PASS | `KavyaTrivedi_P1.zip` is 156K and contains docs, code, tests, and five retained chaos artifacts; excludes `.git`, `.venv`, logs, and hypothesis cache |
 
 ## Defects found and fixed
 
@@ -62,8 +62,8 @@ Docker-dependent rows are therefore deferred, never counted as passes.
 
 ## Verdict
 
-**NOT READY TO SUBMIT** until the package audit completes.
-The reduced chaos/mutation evidence is real; the long fresh targeted mutation,
-demo, optional performance rerun, and Docker/CI compose path are explicitly
-reduced or unrun. Docker is not a native correctness blocker, but remains a
-deployment-verification gap.
+**NOT READY TO SUBMIT** under the original full Phase 5 acceptance bar. The
+reduced chaos/mutation evidence and clean-room run are real; the long fresh
+targeted mutation, demo/dashboard, optional performance rerun, and Docker/CI
+compose path are explicitly reduced or unrun. Docker is not a native
+correctness blocker, but remains a deployment-verification gap.
