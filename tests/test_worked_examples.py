@@ -57,6 +57,7 @@ async def test_last_unit_race_checkout_500(db_connection) -> None:
         await client.post(f"{PAYMENT}/admin/mode", json={"mode": "always_approved"}, headers={"Idempotency-Key": "worked-race-mode"})
         try:
             for round_number in range(500):
+                db_connection.execute("UPDATE stock SET initial=1, available=1, reserved=0, sold=0, safety=0 WHERE sku='sku-1' AND node='node-a'")
                 reservation = await client.post(
                     f"{REPLICAS[0]}/reservations",
                     json={"cart_id": f"worked-race-{round_number}", "lines": [{"sku": "sku-1", "qty": 1}]},

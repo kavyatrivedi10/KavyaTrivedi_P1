@@ -1,6 +1,8 @@
 services:
   db:
     image: postgres:16
+    ports:
+      - "5433:5432"
     environment:
       POSTGRES_DB: inventory
       POSTGRES_USER: postgres
@@ -26,6 +28,7 @@ services:
       scripts/ensure_payment_db.sh;
       for migration in app/migrations/*.sql; do psql "$${DATABASE_URL}" -v ON_ERROR_STOP=1 -f "$${migration}"; done;
       scripts/setup_roles.sh;
+      psql "$${PAYMENT_DATABASE_URL}" -v ON_ERROR_STOP=1 -c "TRUNCATE payment_charges, payment_cancellations, payment_charge_attempts";
       python -m harness.generator --seed 1 --sql /tmp/inventory-seed.sql --world /tmp/inventory-world.json;
       psql "$${DATABASE_URL}" -v ON_ERROR_STOP=1 < /tmp/inventory-seed.sql'
     depends_on:

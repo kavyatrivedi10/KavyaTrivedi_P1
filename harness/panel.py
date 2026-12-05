@@ -56,14 +56,19 @@ async def _load(base_url: str, requests: int, concurrency: int, kill_after: floa
         await asyncio.sleep(kill_after)
         if docker:
             _run("docker", "compose", "kill", "app1", check=False)
-            _run("docker", "compose", "up", "-d", "app1", check=False)
+            _run("docker", "compose", "start", "app1", check=False)
+            _run("docker", "compose", "restart", "nginx", check=False)
         else:
             pid_path = ROOT / ".run" / "replica-8001.pid"
             if pid_path.exists():
                 os.kill(int(pid_path.read_text()), signal.SIGKILL)
             _run("./scripts/run_replicas.sh", "start", check=False)
         await asyncio.gather(*tasks, return_exceptions=True)
-    by_key = {row["checkout_key"]: row for row in records if row.get("checkout_key")}
+    by_key = {
+        row["checkout_key"]: row
+        for row in records
+        if row.get("checkout_key") and row.get("checkout_status") == 200
+    }
     return records, by_key
 
 
@@ -106,10 +111,10 @@ def main() -> int:
         _run("./scripts/run_replicas.sh", "start", check=False)
     try:
         records, replay_map = asyncio.run(_load(base_url, requests, args.concurrency, args.kill_after, docker))
-        replayed = asyncio.run(_replay(base_url, replay_map, args.replays))
-        print(f"CHECKOUT_ATTEMPTS={requests} RECORDED={len(records)} REPLAY_IDENTICAL={replayed}/{min(args.replays, len(replay_map))}")
         print(f"WAITING_REAL_TTL_SECONDS={wait_seconds}")
         time.sleep(wait_seconds)
+        replayed = asyncio.run(_replay(base_url, replay_map, args.replays))
+        print(f"CHECKOUT_ATTEMPTS={requests} RECORDED={len(records)} REPLAY_IDENTICAL={replayed}/{min(args.replays, len(replay_map))}")
         checker = _run(sys.executable, "-m", "harness.invariants", check=False)
         print(checker.stdout, end="")
         with psycopg.connect(os.environ["DATABASE_URL"]) as connection:

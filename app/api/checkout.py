@@ -125,6 +125,18 @@ async def _start_checkout(payload: CheckoutRequest, idempotency_key: str, owner_
                 error = "ALREADY_CONFIRMING" if reservation[0] == "CONFIRMING" else "HOLD_EXPIRED"
                 raise CheckoutConflict(409, {"error": error, "state": reservation[0]})
             await cursor.execute(
+                "UPDATE reservations SET state = 'CONFIRMING', expires_at = now() + (%s * interval '1 second') "
+                "WHERE id = %s AND state = 'HELD' AND expires_at > now() RETURNING id",
+                (_unknown_seconds(), payload.reservation_id),
+            )
+            if await cursor.fetchone() is None:
+                await cursor.execute("SELECT state FROM reservations WHERE id = %s", (payload.reservation_id,))
+                current = await cursor.fetchone()
+                if current is None:
+                    raise CheckoutConflict(404, {"error": "RESERVATION_NOT_FOUND"})
+                error = "ALREADY_CONFIRMING" if current[0] == "CONFIRMING" else "HOLD_EXPIRED"
+                raise CheckoutConflict(409, {"error": error, "state": current[0]})
+            await cursor.execute(
                 "INSERT INTO orders (id, reservation_id, state, payment_ref, total) VALUES (%s, %s, 'PENDING', %s, %s)",
                 (order_id, payload.reservation_id, pay_ref, payload.amount),
             )
@@ -133,13 +145,6 @@ async def _start_checkout(payload: CheckoutRequest, idempotency_key: str, owner_
                 "VALUES (%s, %s, 'START', 1, %s, now() + (%s * interval '1 second'), 0)",
                 (saga_id, order_id, _replica_id(), _lease_seconds()),
             )
-            await cursor.execute(
-                "UPDATE reservations SET state = 'CONFIRMING', expires_at = now() + (%s * interval '1 second') "
-                "WHERE id = %s AND state = 'HELD' AND expires_at > now() RETURNING id",
-                (_unknown_seconds(), payload.reservation_id),
-            )
-            if await cursor.fetchone() is None:
-                raise CheckoutConflict(409, {"error": "HOLD_EXPIRED"})
             await cursor.execute(
                 "UPDATE idempotency SET resource_id = %s, updated_at = now() "
                 "WHERE key = %s AND status = 'IN_PROGRESS' AND owner = %s",

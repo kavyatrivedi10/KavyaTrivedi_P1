@@ -49,9 +49,9 @@ if [[ "$DB_ONLY" == 1 ]]; then
   dsn_with_user() {
     local user="$1" dsn="$2"
     if [[ "$dsn" == *'@'* ]]; then
-      echo "$dsn" | sed -E "s#(postgresql(\+[^:]*)?://)[^@]+@#\1${user}@#"
+      echo "$dsn" | sed -E "s#(postgresql(\+[^:]*)?://)[^@]+@#\1${user}:${user}@#"
     else
-      echo "${dsn%%://*}://${user}@${dsn#*://}"
+      echo "${dsn%%://*}://${user}:${user}@${dsn#*://}"
     fi
   }
   export APP_DATABASE_URL="${APP_DATABASE_URL:-$(dsn_with_user app_rw "$DATABASE_URL")}"
