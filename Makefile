@@ -24,7 +24,7 @@ chaos:
 	$(PYTHON) -m harness.chaos_v2 --count "$${CHAOS_SEEDS:-50}"
 
 mutate:
-	$(PYTHON) -m harness.mutation_suite
+	$(PYTHON) -m harness.mutation_suite --generic-seeds "$${MUTATION_GENERIC_SEEDS:-20}"
 
 zombie:
 	$(PYTHON) -m harness.zombie

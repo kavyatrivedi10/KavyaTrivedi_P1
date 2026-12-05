@@ -54,6 +54,32 @@ def _run_fast_gate() -> tuple[int, str]:
     return completed.returncode, f"{output.rstrip()}\nMUTATION_FAST_GATE_SECONDS={elapsed:.3f}"
 
 
+def _run_generic(seed_count: int) -> list[dict[str, object]]:
+    results: list[dict[str, object]] = []
+    for index in range(seed_count):
+        mutant = ALL_MUTANTS[index % len(ALL_MUTANTS)]
+        seed = 54000 + index
+        command = [sys.executable, "-m", "harness.chaos_v2", "--seed", str(seed), "--mutant", mutant]
+        started = time.monotonic()
+        completed = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
+        checker_exit = None
+        for line in reversed(completed.stdout.splitlines()):
+            if line.startswith("FAILED "):
+                checker_exit = 1
+                break
+        results.append({
+            "mutant": mutant,
+            "seed": seed,
+            "exit": completed.returncode,
+            "checker_exit": checker_exit if checker_exit is not None else 0,
+            "seconds": round(time.monotonic() - started, 3),
+        })
+        print(completed.stdout, end="")
+        if completed.stderr:
+            print(completed.stderr, end="", file=sys.stderr)
+    return results
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--generic-seeds", type=int, default=0)
@@ -62,8 +88,9 @@ def main() -> int:
 
     fast_rc, fast_output = _run_fast_gate()
     print(fast_output)
-    if args.generic_seeds:
-        print(json.dumps({"generic_seed_count_requested": args.generic_seeds, "status": "NOT_RUN_BY_DEFAULT_GATE"}))
+    generic_results = _run_generic(args.generic_seeds) if args.generic_seeds else []
+    if generic_results:
+        print("GENERIC_MUTATION_RESULTS " + json.dumps(generic_results, sort_keys=True))
 
     lines = [
         "# Mutation report",
@@ -89,8 +116,8 @@ def main() -> int:
         fast_output,
         "```",
         "",
-        "No generic chaos run is claimed unless `--generic-seeds N` is supplied and",
-        "its output is retained with the run artifacts.",
+        (f"Generic tier executed for {len(generic_results)} seeded mutant scenarios."
+         if generic_results else "No generic chaos run is claimed; pass `--generic-seeds N` to execute it."),
     ])
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text("\n".join(lines) + "\n", encoding="utf-8")
