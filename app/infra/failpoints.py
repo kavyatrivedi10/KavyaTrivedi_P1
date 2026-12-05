@@ -9,7 +9,11 @@ def fp(name: str) -> None:
 
     if os.getenv("FAILPOINT") != name:
         return
+    print(f"FAILPOINT_HIT {name} mode={os.getenv('FAILPOINT_MODE', 'crash')}", flush=True)
     if os.getenv("FAILPOINT_MODE") == "pause":
+        # A zombie test must pause exactly once.  Clearing the process-local
+        # switch lets the resumed request continue to its fencing check.
+        os.environ["FAILPOINT"] = ""
         os.kill(os.getpid(), signal.SIGSTOP)
         return
     os._exit(137)

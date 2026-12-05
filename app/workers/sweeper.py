@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
-from datetime import timedelta
 import logging
 import os
 import random
@@ -20,9 +18,10 @@ async def _select_expired_ids(connection, limit: int) -> list:
     async with connection.cursor() as cursor:
         if mutant("APP_CLOCK_EXPIRY"):
             offset = float(os.getenv("APP_CLOCK_OFFSET_SECONDS", "0"))
-            cutoff = datetime.now(timezone.utc) + timedelta(seconds=offset)
-            time_predicate = "expires_at <= %s"
-            time_params = (cutoff,)
+            # Mutation-only skew is expressed in SQL so even the bad build
+            # never consults the application process clock.
+            time_predicate = "expires_at <= now() + (%s * interval '1 second')"
+            time_params = (offset,)
         else:
             time_predicate = "expires_at <= now()"
             time_params = ()

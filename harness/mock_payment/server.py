@@ -56,9 +56,22 @@ def _ensure_schema() -> None:
 
 def _record_charge(request: ChargeRequest) -> tuple[str, bool]:
     assert pool is not None
-    outcome, charged = determine_outcome(request.ref, os.getenv("PAYMENT_SEED", "phase3"))
+    if mode == "always_approved":
+        outcome, charged = "APPROVED", True
+    elif mode == "always_declined":
+        outcome, charged = "DECLINED", False
+    elif mode == "always_unknown":
+        outcome, charged = "UNKNOWN", False
+    else:
+        outcome, charged = determine_outcome(request.ref, os.getenv("PAYMENT_SEED", "phase3"))
     with pool.connection() as connection:
         with connection.transaction():
+            cancelled = connection.execute(
+                "SELECT 1 FROM payment_cancellations WHERE ref = %s",
+                (request.ref,),
+            ).fetchone()
+            if cancelled is not None:
+                return "DECLINED", False
             connection.execute(
                 "INSERT INTO payment_charges (ref, amount, outcome, charged) VALUES (%s, %s, %s, %s) ON CONFLICT (ref) DO NOTHING",
                 (request.ref, request.amount, outcome, charged),
@@ -68,6 +81,24 @@ def _record_charge(request: ChargeRequest) -> tuple[str, bool]:
                 (request.ref,),
             ).fetchone()
     return str(row[0]), bool(row[1])
+
+
+def _cancel(ref: str) -> str:
+    assert pool is not None
+    with pool.connection() as connection:
+        with connection.transaction():
+            row = connection.execute(
+                "SELECT charged FROM payment_charges WHERE ref = %s",
+                (ref,),
+            ).fetchone()
+            status = "ALREADY_CHARGED" if row is not None and row[0] else "CANCELLED"
+            connection.execute(
+                "INSERT INTO payment_cancellations (ref, status) VALUES (%s, %s) ON CONFLICT (ref) DO NOTHING",
+                (ref, status),
+            )
+            return str(connection.execute(
+                "SELECT status FROM payment_cancellations WHERE ref = %s", (ref,)
+            ).fetchone()[0])
 
 
 async def _delayed_response(outcome: str, charged: bool, ref: str):
@@ -101,7 +132,7 @@ async def healthz() -> dict[str, str]:
 @app.post("/admin/mode")
 async def set_mode(request: ModeRequest) -> dict[str, str]:
     global mode
-    allowed = {"normal", "charge_then_timeout", "late_answer", "flapping", "lost_reply"}
+    allowed = {"normal", "always_approved", "always_declined", "always_unknown", "charge_then_timeout", "late_answer", "flapping", "lost_reply"}
     if request.mode not in allowed:
         raise HTTPException(status_code=422, detail="invalid payment mode")
     mode = request.mode
@@ -135,3 +166,9 @@ async def charge_status(ref: str):
     if row is None:
         return {"status": "not_found", "ref": ref}
     return {"status": "charged" if row[0] else "not_charged", "ref": ref}
+
+
+@app.post("/cancel/{ref}")
+async def cancel(ref: str):
+    status = _cancel(ref)
+    return {"status": status, "ref": ref}

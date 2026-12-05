@@ -31,3 +31,24 @@ async def charge(payment_ref: str, amount: str) -> PaymentResult:
     if response.status_code == 200 and body.get("status") == "APPROVED":
         return PaymentResult("APPROVED", bool(body.get("charged", True)))
     return PaymentResult("UNKNOWN", body.get("charged"))
+
+
+async def status(payment_ref: str) -> str | None:
+    url = os.getenv("PAYMENT_URL", "http://127.0.0.1:8003").rstrip("/")
+    try:
+        async with httpx.AsyncClient(timeout=max(1, int(os.getenv("PAYMENT_TIMEOUT_MS", "500"))) / 1000) as client:
+            response = await client.get(f"{url}/charge/{payment_ref}")
+            body = response.json()
+    except (httpx.HTTPError, ValueError):
+        return None
+    return body.get("status")
+
+
+async def cancel(payment_ref: str) -> str | None:
+    url = os.getenv("PAYMENT_URL", "http://127.0.0.1:8003").rstrip("/")
+    try:
+        async with httpx.AsyncClient(timeout=max(1, int(os.getenv("PAYMENT_TIMEOUT_MS", "500"))) / 1000) as client:
+            response = await client.post(f"{url}/cancel/{payment_ref}")
+            return response.json().get("status")
+    except (httpx.HTTPError, ValueError):
+        return None

@@ -8,20 +8,31 @@ from app.api.reservations import router as reservations_router
 from app.api.checkout import router as checkout_router
 from app.infra.db import close_pool, database_now, open_pool, transaction
 from app.workers.sweeper import run_sweeper, sweep_once
+from app.workers.recovery import run_recovery
+from app.workers.reconciler import run_reconciler
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await open_pool()
     sweeper = asyncio.create_task(run_sweeper())
+    recovery = asyncio.create_task(run_recovery())
+    reconciler = asyncio.create_task(run_reconciler())
     try:
         yield
     finally:
         sweeper.cancel()
+        recovery.cancel()
+        reconciler.cancel()
         try:
             await sweeper
         except asyncio.CancelledError:
             pass
+        for worker in (recovery, reconciler):
+            try:
+                await worker
+            except asyncio.CancelledError:
+                pass
         await close_pool()
 
 

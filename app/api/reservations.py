@@ -299,6 +299,12 @@ async def _claim_idempotency(key: str, request_hash: str):
             if row is None:
                 return "RETRY", None
             stored_hash, status, _response_code, _response_body, updated_at = row
+            if status == "FAILED_RETRYABLE":
+                await cursor.execute(
+                    "DELETE FROM idempotency WHERE key = %s AND status = 'FAILED_RETRYABLE' RETURNING key",
+                    (key,),
+                )
+                return "RETRY", None
             if stored_hash == request_hash and status == "IN_PROGRESS":
                 await cursor.execute(
                     """
