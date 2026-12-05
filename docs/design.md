@@ -1,22 +1,24 @@
 # Omnichannel Inventory Reservation & Allocation
 
-## Phase 2 implemented surface
+## Phase 4 implemented surface
 
-Phase 2 adds a pure allocator, `POST/GET/DELETE /reservations`, PostgreSQL
-idempotency, a database-time sweeper, a deterministic async load generator,
-and checker checks I6, I7, I8, J1, and J2. The API is runnable as two identical native
-Uvicorn processes; the Docker/nginx deployment remains the deferred
-boundary in this environment. No checkout, payment, or order saga business
-logic is implemented yet.
+The native implementation includes reservations, checkout, the lease-based
+checkout saga, recovery on both replicas, the PostgreSQL-time sweeper, the
+PAYMENT_UNKNOWN reconciler, the independent mock-payment witness, and the
+adversarial supervisor harness. Docker/nginx remains a deferred deployment
+boundary in this environment.
 
 ```text
 HTTP clients / load harness
           |
-          +--> replica-8001 (FastAPI + sweeper) --+
-          |                                       |
-          +--> replica-8002 (FastAPI + sweeper) --+--> PostgreSQL 16
-                                                  |
-                         pure allocator <---------+ (snapshot only)
+          +--> replica-8001 (API + sweeper + recovery + reconciler) --+
+          |                                                            |
+          +--> replica-8002 (API + sweeper + recovery + reconciler) --+--> PostgreSQL inventory
+                                                                       |
+                         HTTP charge/status/cancel --------------------+--> mock payment
+                                                                                  |
+                                                                                  +--> PostgreSQL inventory_payments
+                         pure allocator <---------------- inventory snapshot only
 ```
 
 ## 1. Problem and the HARD CORE
@@ -212,7 +214,7 @@ lock already prevents a competing actor from changing the selected row before
 the update. Its hook and source-level test remain present; the split-transaction
 scenario is the end-to-end stale-selection test.
 
-## Phase 3 implementation boundary
+## Phase 3 and Phase 4 implementation boundary
 
 The native Phase 3 topology currently used for verification is:
 
@@ -227,8 +229,8 @@ client --HTTP--> 8001 --+                      |
 The two application processes are identical and stateless. The mock payment
 provider is a separate process and writes only to its independent append-only
 witness database. Compose/nginx wiring remains deferred in this native-only
-environment; no Phase 4 crash recovery, lease takeover, or reconciler is
-included here.
+environment. The Phase 4 recovery and reconciler workers run in both native
+replicas under `harness/supervisor.py`.
 
 ### Allocator
 
@@ -311,3 +313,86 @@ the meaningful Phase 3 stale-selection defect is therefore represented by
   immediately after START, so a waiter can identify the same business write.
   The test delay used for replay remains below the five-second stale-owner
   threshold; stale takeover and zombie fencing remain Phase 4 work.
+
+## Phase 4 lease and fencing design
+
+Each in-flight handler starts a heartbeat task. The heartbeat renews
+`sagas.lease_until` with `WHERE id=:saga AND epoch=:mine`; zero affected rows
+sets `LostOwnership`. Every saga step, order transition, stock allocation or
+compensation, and terminal idempotency response is in a transaction guarded by
+the same epoch. A stale handler returns `409 SAGA_LOST_OWNERSHIP` and does not
+write a response. Epoch fencing protects database writes only. The provider
+side is fenced by `pay-<saga_uuid>`, idempotent `charge(ref)`, and the provider
+cancel record.
+
+### Recovery resume table
+
+| persisted step | recovery action | idempotency fence |
+|---|---|---|
+| START / PAYMENT_PENDING | call the deterministic `charge(ref)` and continue | provider ref plus epoch CAS |
+| PAID | allocate, then confirm | COMMIT ledger existence plus epoch CAS |
+| ALLOCATING | resume allocation, then confirm | sorted stock update and COMMIT ledger |
+| ALLOCATED | confirm only | reservation/order CAS |
+| COMPENSATING | finish compensation | HELD/CONFIRMING state CAS and release ledger |
+| PAYMENT_UNKNOWN | no recovery action | reconciler owns provider lookup |
+
+Recovery claims expired rows with `FOR UPDATE SKIP LOCKED`, increments epoch,
+sets owner/lease, increments attempts, and records `TAKEN_OVER` in one
+transaction. An orphan `IN_PROGRESS` idempotency row with no `resource_id` is
+changed to `FAILED_RETRYABLE` after 30 PostgreSQL seconds. A terminal recovery
+writes the stored response from the same transaction as its terminal step.
+
+## Phase 4 reconciler policy
+
+`PAYMENT_UNKNOWN` keeps the reservation `CONFIRMING` and extends its expiry
+with PostgreSQL `now()`. Both replicas claim due orders with
+`FOR UPDATE SKIP LOCKED` and persist exponential backoff in `next_check_at`.
+`charged` resumes allocation and confirmation. `not_charged` is never released
+until provider `POST /cancel/{ref}` returns `CANCELLED`; `ALREADY_CHARGED` is
+treated as charged. A provider timeout keeps the order unknown. The witness
+database records cancellations append-only and rejects any later charge for a
+cancelled reference. The residual risk is provider behavior outside this
+contract; a real gateway is still cut from this phase.
+
+## Phase 4 observed failure behavior
+
+| failure | observed recovery | protected invariant |
+|---|---|---|
+| crash at START, payment, allocation, confirmation, or compensation failpoint | survivor takes over after the 2-second test lease; checker exit 0 | I1-I7, O1-O3 |
+| recovery crash | `during_recovery_resume` is hit and the next lease owner resumes | deterministic charge and single ledger replay |
+| SIGSTOP zombie | SIGCONT returns `SAGA_LOST_OWNERSHIP`; one provider row and one COMMIT | epoch fencing, M1-M3, I3 |
+| unknown provider | reconciler queries witness; cancel precedes FAILED compensation | M1 and O1 |
+| late charge after cancel | provider returns DECLINED and writes no second charge | M1 and cancellation trigger |
+| duplicate recovery claim | epoch/CAS and `O3 recovery takeover uniqueness` detect duplicate takeover | one current owner per epoch |
+
+## Phase 4 mutation results
+
+The healthy controls used the same seeds and the same native supervisor. The
+zombie mutant intentionally preserves the stock row CHECK while adding an
+extra COMMIT replay after the epoch guard is removed, so the checker—not merely
+the process exit—must fail.
+
+| mutant | scenario / seed | named detection | result |
+|---|---|---|---|
+| `NO_EPOCH_CHECK` | zombie `before_allocate`, 7443 | I3, I7, O2 | KILLED; checker exit 1 |
+| `SKIP_FENCE_ON_STOCK_WRITE` | zombie `before_allocate`, 7444 | I3, I7, O2 | KILLED; checker exit 1 |
+| `CANCEL_SKIPPED` | 1,000 always-unknown checkouts, 7446 | M1 | KILLED; checker exit 1 |
+| `RESUME_RECALLS_NEW_REF` | recovery failpoint, 7445 | M1 | KILLED; checker exit 1 |
+| `RECOVERY_NO_SKIP_LOCKED` | two live recoverers, 7447 | O3 | KILLED; checker exit 1 |
+
+`SWEEPER_NO_CAS` remains equivalent to `SWEEPER_SPLIT_TXN` in this schema:
+with the row lock held from selection through release, the lock itself makes a
+second state CAS redundant; the split-transaction mutant removes the lock and
+is the meaningful stale-selection test.
+
+## Phase 4 decisions
+
+- Test leases are 2 seconds; production defaults to 30 seconds. The test
+  lease is long enough to observe a stopped process and short enough to finish
+  crash matrices promptly.
+- A payment timeout is conservative: unknown remains `CONFIRMING` until a
+  provider status is known or the provider cancel fence succeeds. There is no
+  release-before-cancel path.
+- The native supervisor is the Phase 4 deployment boundary. Docker Compose,
+  nginx fan-out, TCP DB blackholing, and a full five-minute unscaled leak run
+  are not claimed as executed on this machine.
