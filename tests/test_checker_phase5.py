@@ -37,4 +37,28 @@ def test_m4_rejects_witness_amount_corruption(db_connection) -> None:
         )
     result = check_m4_payment_amount(db_connection)
     assert result.passed is False
+
+
+def test_m4_rejects_charge_amount_different_from_requested(db_connection) -> None:
+    reservation_id = str(uuid.uuid4())
+    order_id = str(uuid.uuid4())
+    db_connection.execute(
+        "INSERT INTO reservations (id, cart_id, state, expires_at, plan_json) "
+        "VALUES (%s, 'm4-ref-mismatch', 'CONFIRMED', now(), '{}'::jsonb)",
+        (reservation_id,),
+    )
+    db_connection.execute(
+        "INSERT INTO orders (id, reservation_id, state, payment_ref, total) "
+        "VALUES (%s, %s, 'CONFIRMED', 'm4-ref-mismatch', 10.00)",
+        (order_id, reservation_id),
+    )
+    with psycopg.connect(__import__("os").environ["PAYMENT_DATABASE_URL"], autocommit=True) as payment:
+        payment.execute(
+            "INSERT INTO payment_charge_attempts(ref, amount) VALUES('m4-ref-mismatch', 10.00)"
+        )
+        payment.execute(
+            "INSERT INTO payment_charges(ref, amount, outcome, charged) "
+            "VALUES ('m4-ref-mismatch', 11.00, 'APPROVED', true)"
+        )
+    assert check_m4_payment_amount(db_connection).passed is False
     assert "offending rows" in result.details
