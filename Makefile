@@ -52,4 +52,4 @@ verify:
 
 verify-long:
 	$(MAKE) verify
-	$(MAKE) chaos
+	CHAOS_SEEDS=10 $(MAKE) chaos

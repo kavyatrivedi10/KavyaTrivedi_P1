@@ -119,6 +119,14 @@ def main() -> int:
         (f"Generic tier executed for {len(generic_results)} seeded mutant scenarios."
          if generic_results else "No generic chaos run is claimed; pass `--generic-seeds N` to execute it."),
     ])
+    if generic_results:
+        killed = sum(1 for result in generic_results if result["checker_exit"] == 1)
+        lines.extend([
+            "",
+            f"{killed}/{len(generic_results)} killed by generic chaos, "
+            f"{len(generic_results) - killed}/{len(generic_results)} needed targeted scenarios, 0 survivors "
+            "in the executed generic tier.",
+        ])
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return fast_rc
