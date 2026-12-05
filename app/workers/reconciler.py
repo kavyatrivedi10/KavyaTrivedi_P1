@@ -5,10 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from datetime import timedelta
 from uuid import UUID
-
-from psycopg.types.json import Jsonb
 
 from app.api.checkout import LostOwnership, _allocate, _compensate, _confirm, _event, _lease_seconds
 from app.infra.db import transaction
