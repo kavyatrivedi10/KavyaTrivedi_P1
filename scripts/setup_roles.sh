@@ -9,10 +9,13 @@ ADMIN_DATABASE_URL="${ADMIN_DATABASE_URL:-${DATABASE_URL%/*}/postgres}"
 "$PSQL_BIN" "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_rw') THEN CREATE ROLE app_rw LOGIN; END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'provider_rw') THEN CREATE ROLE provider_rw LOGIN; END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'checker_ro') THEN CREATE ROLE checker_ro LOGIN; END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_rw') THEN CREATE ROLE app_rw LOGIN PASSWORD 'app_rw'; END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'provider_rw') THEN CREATE ROLE provider_rw LOGIN PASSWORD 'provider_rw'; END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'checker_ro') THEN CREATE ROLE checker_ro LOGIN PASSWORD 'checker_ro'; END IF;
 END $$;
+ALTER ROLE app_rw PASSWORD 'app_rw';
+ALTER ROLE provider_rw PASSWORD 'provider_rw';
+ALTER ROLE checker_ro PASSWORD 'checker_ro';
 SQL
 
 "$PSQL_BIN" "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'

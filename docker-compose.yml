@@ -3,40 +3,79 @@ services:
     image: postgres:16
     environment:
       POSTGRES_DB: inventory
-      POSTGRES_USER: inventory
-      POSTGRES_PASSWORD: inventory
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U inventory -d inventory"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
+      test: ["CMD-SHELL", "pg_isready -U postgres -d inventory"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./app/migrations:/docker-entrypoint-initdb.d:ro
+
+  migrate-seed:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/inventory
+      PAYMENT_DATABASE_URL: postgresql://postgres:postgres@db:5432/inventory_payments
+      ADMIN_DATABASE_URL: postgresql://postgres:postgres@db:5432/postgres
+      PSQL_BIN: psql
+      PYTHON_BIN: python
+    command: >-
+      sh -c 'until pg_isready -h db -U postgres -d inventory; do sleep 1; done;
+      scripts/ensure_payment_db.sh;
+      for migration in app/migrations/*.sql; do psql "$${DATABASE_URL}" -v ON_ERROR_STOP=1 -f "$${migration}"; done;
+      scripts/setup_roles.sh;
+      python -m harness.generator --seed 1 --sql /tmp/inventory-seed.sql --world /tmp/inventory-world.json;
+      psql "$${DATABASE_URL}" -v ON_ERROR_STOP=1 < /tmp/inventory-seed.sql'
+    depends_on:
+      db:
+        condition: service_healthy
 
   app1:
     build: .
     environment:
-      DATABASE_URL: postgresql://inventory:inventory@db:5432/inventory
+      DATABASE_URL: postgresql://app_rw:app_rw@db:5432/inventory
+      PAYMENT_URL: http://mock-payment:8100
       REPLICA_ID: app1
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
     depends_on:
-      db:
-        condition: service_healthy
+      migrate-seed:
+        condition: service_completed_successfully
 
   app2:
     build: .
     environment:
-      DATABASE_URL: postgresql://inventory:inventory@db:5432/inventory
+      DATABASE_URL: postgresql://app_rw:app_rw@db:5432/inventory
+      PAYMENT_URL: http://mock-payment:8100
       REPLICA_ID: app2
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
     depends_on:
-      db:
-        condition: service_healthy
+      migrate-seed:
+        condition: service_completed_successfully
 
   mock-payment:
     build: .
     command: ["uvicorn", "harness.mock_payment.server:app", "--host", "0.0.0.0", "--port", "8100"]
     environment:
-      REPLICA_ID: mock-payment
+      PAYMENT_DATABASE_URL: postgresql://provider_rw:provider_rw@db:5432/inventory_payments
+      PAYMENT_SCHEMA_READY: "1"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8100/healthz')"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      migrate-seed:
+        condition: service_completed_successfully
 
   nginx:
     image: nginx:1.27-alpine
@@ -44,9 +83,18 @@ services:
       - "8080:80"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
     depends_on:
-      - app1
-      - app2
+      app1:
+        condition: service_healthy
+      app2:
+        condition: service_healthy
+      mock-payment:
+        condition: service_healthy
 
 volumes:
   postgres_data:

@@ -40,7 +40,7 @@ jobs:
       - run: docker compose up --build -d
       - run: |
           for i in $(seq 1 60); do
-            docker compose ps | grep -q healthy && break
+            docker compose ps --format json | grep -q '"Health":"healthy"' && break
             sleep 2
           done
           test "$(docker compose ps --status running --services | wc -l)" -ge 5
@@ -48,6 +48,11 @@ jobs:
           for i in $(seq 1 20); do curl --fail http://localhost:8080/healthz; done | tee /tmp/healthz
           grep -q app1 /tmp/healthz
           grep -q app2 /tmp/healthz
+      - run: >-
+          docker compose run --rm
+          -e DATABASE_URL=postgresql://checker_ro:checker_ro@db:5432/inventory
+          -e CHECKER_PAYMENT_DATABASE_URL=postgresql://checker_ro:checker_ro@db:5432/inventory_payments
+          app1 python -m harness.invariants
       - run: docker compose exec -T app1 python -m harness.generator --seed 41 --sql /tmp/seed.sql --world /tmp/world.json
       - run: docker compose exec -T app1 python -m harness.chaos_v2 --count 3
       - if: always()
