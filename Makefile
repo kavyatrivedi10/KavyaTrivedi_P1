@@ -1,4 +1,4 @@
-.PHONY: up down seed test check chaos zombie leakcheck adversarial load bench verify verify-long
+.PHONY: up down seed test check chaos zombie leakcheck adversarial closeout-races load bench verify verify-long
 
 PYTHON ?= python3
 
@@ -31,6 +31,9 @@ leakcheck:
 
 adversarial:
 	$(PYTHON) -m harness.payment_adversarial
+
+closeout-races:
+	$(PYTHON) -m harness.phase4_closeout
 
 load:
 	$(PYTHON) -m harness.load --seed "$${SEED:-1}" --requests "$${REQUESTS:-1000}" --concurrency "$${CONCURRENCY:-50}" --replicas "$${REPLICAS:-8001,8002}" --mode "$${MODE:-mixed}"
