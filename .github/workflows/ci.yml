@@ -49,7 +49,7 @@ jobs:
           grep -q app1 /tmp/healthz
           grep -q app2 /tmp/healthz
       - run: >-
-          docker compose run --rm
+          docker compose run --rm --no-deps
           -e DATABASE_URL=postgresql://checker_ro:checker_ro@db:5432/inventory
           -e CHECKER_PAYMENT_DATABASE_URL=postgresql://checker_ro:checker_ro@db:5432/inventory_payments
           app1 python -m harness.invariants
