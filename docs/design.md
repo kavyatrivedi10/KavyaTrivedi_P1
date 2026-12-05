@@ -86,4 +86,8 @@ Reservation DELETE and every other mutating test/admin route still require an
 compare-and-set. The nginx container healthcheck targets `127.0.0.1` because
 the Alpine image may resolve `localhost` to IPv6 while nginx is listening on
 the IPv4 loopback. The runtime image declares `httpx` explicitly because the
-payment client is imported by the application process.
+payment client is imported by the application process. Checkout claims the
+reservation CAS before inserting the order, so two checkouts for one hold
+produce one winner and one conflict rather than a uniqueness-error response.
+The panel restarts an existing container and reloads nginx after a container-IP
+change; it does not rerun the migration/seed job during a kill test.

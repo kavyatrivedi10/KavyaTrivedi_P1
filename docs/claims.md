@@ -8,7 +8,7 @@
 | Same-key replay is idempotent and hash mismatch is rejected | `tests/test_heldout_contracts.py` | executed with native replicas |
 | Seeded scenarios are replayable | `harness/chaos_v2.py --seed N --replay chaos_runs/N.json` | harness available; each run is recorded separately |
 | 20-mutant catalog is present | `harness/mutation_suite.py`; `docs/mutation_report.md` | catalog and fast gate executed; prior end-to-end rows are labeled |
-| Docker/nginx deployment works | `docker compose ...` | deferred when Docker is unavailable |
+| Docker/nginx deployment boots and serves both replicas | `docker compose up --build -d`; 20 healthz calls | local Docker boot PASS; post-kill fast-panel replay remains not fully PASS |
 | Fill rate | `python -m harness.fill_rate` | quality metric, not an invariant |
 | Latency | `python -m harness.perf` | environment-dependent; report records the run |
 

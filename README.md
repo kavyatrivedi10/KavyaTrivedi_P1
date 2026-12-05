@@ -54,7 +54,7 @@ CHAOS_SEEDS=10 make chaos
 MUTATION_GENERIC_SEEDS=20 make mutate
 ```
 
-Expected native verify output ends with `95 passed` and
+Expected native verify output ends with `108 passed` and
 `verify_phase1: PASS (database-only mode)`. The clean checker reports I1–I8,
 M1–M4, O1–O3, and A1 as PASS; J1/J2 are explicit
 `SKIPPED_NOT_QUIESCENT` when no event log exists.
@@ -116,7 +116,9 @@ real gateway (provider settlement/fraud/refund semantics), multi-region
 rejection/suboptimality), post-hold replanning (waiting carts can remain
 suboptimal), hot-SKU sharding (single-row hotspot), Postgres failover (HA
 behavior unverified), Docker/nginx CI (deployment path unverified), and the
-optional dashboard/demo (not run in speed mode).
+optional dashboard/demo (not run in speed mode). GitHub Actions CI remains
+unrun; local Docker Compose boot and fast-panel checker evidence are recorded
+separately.
 
 ## Next week
 
