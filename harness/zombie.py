@@ -55,7 +55,12 @@ def _wait_for_terminal(order_id: str, timeout: float = 12) -> tuple[str, str, st
     raise RuntimeError(f"order {order_id} did not converge")
 
 
-def run(point: str, mutation: str | None = None, seed_value: int = 7400) -> dict[str, object]:
+def run(
+    point: str,
+    mutation: str | None = None,
+    seed_value: int = 7400,
+    payment_mode: str = "always_approved",
+) -> dict[str, object]:
     if not os.getenv("DATABASE_URL"):
         raise RuntimeError("DATABASE_URL is required")
     for process in ("app1", "app2", "payment"):
@@ -73,8 +78,8 @@ def run(point: str, mutation: str | None = None, seed_value: int = 7400) -> dict
         supervisor("start", "app1", *app1_env)
         wait_health()
         with httpx.Client(timeout=5) as client:
-            payment_mode = client.post("http://127.0.0.1:8003/admin/mode", json={"mode": "always_approved"})
-            payment_mode.raise_for_status()
+            payment_response = client.post("http://127.0.0.1:8003/admin/mode", json={"mode": payment_mode})
+            payment_response.raise_for_status()
         checkout_result = ""
         checkout_key = ""
         order_id = ""
@@ -146,9 +151,10 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--point", default="after_payment", choices=("after_payment", "before_allocate", "before_confirm"))
     parser.add_argument("--mutation")
+    parser.add_argument("--payment-mode", default="always_approved")
     parser.add_argument("--seed", type=int, default=7400)
     args = parser.parse_args()
-    result = run(args.point, args.mutation, args.seed)
+    result = run(args.point, args.mutation, args.seed, args.payment_mode)
     print(json.dumps(result, default=str, sort_keys=True))
     healthy = result["mutation"] == "healthy"
     expected_exit = 0 if healthy else 1
