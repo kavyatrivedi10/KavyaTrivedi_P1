@@ -444,9 +444,13 @@ async def _run_idempotent_reservation(payload: ReservationRequest, key: str) -> 
         if ownership == "RETRY":
             continue
         stored_hash, status, response_code, response_body, _updated_at = row
-        if stored_hash != request_hash:
+        if stored_hash != request_hash and not mutant("IDEMPOTENCY_SKIP_HASH_CHECK"):
             return StoredResponse(422, {"error": "IDEMPOTENCY_KEY_REUSED"})
         if status == "DONE":
+            if mutant("REPLAY_EXTENDS_HOLD"):
+                replay = await _existing_reservation_response(key)
+                if replay is not None:
+                    return replay
             return StoredResponse(response_code, response_body)
         if asyncio.get_running_loop().time() >= deadline:
             return StoredResponse(202, {"status": "IN_PROGRESS"})
