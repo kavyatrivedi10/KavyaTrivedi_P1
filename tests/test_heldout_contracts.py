@@ -17,8 +17,8 @@ async def test_delete_is_idempotent_and_does_not_release_twice(db_connection) ->
         )
         assert response.status_code == 201
         reservation_id = response.json()["reservation_id"]
-        assert (await client.delete(f"{REPLICAS[0]}/reservations/{reservation_id}")).status_code == 200
-        second = await client.delete(f"{REPLICAS[1]}/reservations/{reservation_id}")
+        assert (await client.delete(f"{REPLICAS[0]}/reservations/{reservation_id}", headers={"Idempotency-Key": "held-delete-1"})).status_code == 200
+        second = await client.delete(f"{REPLICAS[1]}/reservations/{reservation_id}", headers={"Idempotency-Key": "held-delete-2"})
         assert second.status_code == 200
         assert second.json()["state"] == "RELEASED"
     assert db_connection.execute("SELECT available,reserved FROM stock WHERE sku='sku-1' AND node='node-a'").fetchone() == (10, 0)

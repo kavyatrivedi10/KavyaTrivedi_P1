@@ -43,7 +43,7 @@ async def run(mode: str) -> None:
                 raise RuntimeError(f"did not create PAYMENT_UNKNOWN: {outcomes}")
             with psycopg.connect(database_url, autocommit=True) as connection:
                 connection.execute("UPDATE reservations SET expires_at = now() WHERE id = %s", (found_reservation,))
-            sweep = await client.post("http://127.0.0.1:8001/internal/sweep-once")
+            sweep = await client.post("http://127.0.0.1:8001/internal/sweep-once", headers={"Idempotency-Key": "mutation-sweep"})
             outcomes.append(f"SWEEP:{sweep.status_code}:{sweep.text}")
 
     print(json.dumps({"mode": mode, "outcomes": outcomes, "last_reservation": found_reservation}, sort_keys=True))

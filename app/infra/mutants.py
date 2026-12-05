@@ -28,5 +28,7 @@ ALL_MUTANTS = (
 
 
 def mutant(name: str) -> bool:
+    if os.getenv("TEST_MODE", "0") != "1":
+        return False
     configured = os.getenv("MUTANTS", "")
     return name in {item.strip() for item in configured.split(",") if item.strip()}

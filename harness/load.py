@@ -131,7 +131,7 @@ async def run_load(
                     if behavior == "release" and response_status == 201:
                         reservation_id = response.json()["reservation_id"]
                         try:
-                            deleted = await client.delete(f"{base_url}/reservations/{reservation_id}")
+                            deleted = await client.delete(f"{base_url}/reservations/{reservation_id}", headers={"Idempotency-Key": f"{key}-release"})
                             delete_status = deleted.status_code
                             try:
                                 delete_body = deleted.json()

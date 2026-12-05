@@ -7,6 +7,8 @@ import signal
 def fp(name: str) -> None:
     """Crash or stop when FAILPOINT names this point."""
 
+    if os.getenv("TEST_MODE", "0") != "1":
+        return
     if os.getenv("FAILPOINT") != name:
         return
     print(f"FAILPOINT_HIT {name} mode={os.getenv('FAILPOINT_MODE', 'crash')}", flush=True)

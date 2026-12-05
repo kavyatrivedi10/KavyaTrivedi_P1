@@ -50,7 +50,7 @@ async def run(seed_value: int) -> dict[str, object]:
         supervisor("start", "app1", *app_env(), "--env", f"DATABASE_URL={PROXY_DB}", "--env", "CHECKOUT_TEST_DELAY_SECONDS=4")
         wait_health()
         with httpx.Client(timeout=5) as client:
-            client.post("http://127.0.0.1:8003/admin/mode", json={"mode": "always_approved"}).raise_for_status()
+            client.post("http://127.0.0.1:8003/admin/mode", json={"mode": "always_approved"}, headers={"Idempotency-Key": "partition-mode"}).raise_for_status()
             reservation = client.post(
                 "http://127.0.0.1:8001/reservations",
                 json={"cart_id": f"partition-{seed_value}", "lines": [{"sku": "SKU001", "qty": 1}]},

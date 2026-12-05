@@ -60,7 +60,7 @@ if [[ "$DB_ONLY" == 1 ]]; then
   CHECKER_DATABASE_URL="${CHECKER_DATABASE_URL:-$(dsn_with_user checker_ro "$DATABASE_URL")}"
   CHECKER_PAYMENT_DATABASE_URL="${CHECKER_PAYMENT_DATABASE_URL:-$(dsn_with_user checker_ro "$PAYMENT_DATABASE_URL")}"
   export PAYMENT_SEED="${PAYMENT_SEED:-phase4}"
-  export ENABLE_TEST_ENDPOINTS=1
+  export TEST_MODE=1
   # The full integration suite includes a 500-request idempotency fan-in.
   # Keep the verification hold alive for that workload; expiry tests set
   # expires_at explicitly and do not rely on this integration TTL.

@@ -65,6 +65,7 @@ def execute(spec: dict[str, object]) -> dict[str, object]:
     kind = str(fault["type"])
     params = fault["parameters"]
     started = time.monotonic()
+    os.environ.setdefault("TEST_MODE", "1")
     os.environ.setdefault("RESERVATION_TTL_SECONDS", "3")
     os.environ.setdefault("MAX_UNKNOWN_SECONDS", "1")
     os.environ.setdefault("SWEEP_INTERVAL_MS", "200")

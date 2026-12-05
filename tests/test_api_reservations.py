@@ -38,10 +38,10 @@ def test_reserve_get_and_release(db_connection) -> None:
         fetched = client.get(f"{REPLICAS[1]}/reservations/{reservation_id}")
         assert fetched.status_code == 200
         assert fetched.json()["state"] == "HELD"
-        released = client.delete(f"{REPLICAS[1]}/reservations/{reservation_id}")
+        released = client.delete(f"{REPLICAS[1]}/reservations/{reservation_id}", headers={"Idempotency-Key": "api-release-1"})
         assert released.status_code == 200
         assert released.json()["state"] == "RELEASED"
-        replay = client.delete(f"{REPLICAS[0]}/reservations/{reservation_id}")
+        replay = client.delete(f"{REPLICAS[0]}/reservations/{reservation_id}", headers={"Idempotency-Key": "api-release-2"})
         assert replay.status_code == 200
         assert replay.json()["state"] == "RELEASED"
 
@@ -169,7 +169,7 @@ async def test_release_sweeper_race_2000_rounds(db_connection) -> None:
             db_connection.commit()
             if round_number % 2 == 0:
                 delete_task = asyncio.create_task(
-                    client.delete(f"{REPLICAS[round_number % 2]}/reservations/{reservation_id}")
+                    client.delete(f"{REPLICAS[round_number % 2]}/reservations/{reservation_id}", headers={"Idempotency-Key": f"race-release-{round_number}"})
                 )
                 await asyncio.sleep(0)
                 sweep_task = asyncio.create_task(sweep_once())
@@ -177,7 +177,7 @@ async def test_release_sweeper_race_2000_rounds(db_connection) -> None:
                 sweep_task = asyncio.create_task(sweep_once())
                 await asyncio.sleep(0)
                 delete_task = asyncio.create_task(
-                    client.delete(f"{REPLICAS[round_number % 2]}/reservations/{reservation_id}")
+                    client.delete(f"{REPLICAS[round_number % 2]}/reservations/{reservation_id}", headers={"Idempotency-Key": f"race-release-{round_number}"})
                 )
             deleted, _ = await asyncio.gather(delete_task, sweep_task)
             with db_connection.cursor() as cursor:

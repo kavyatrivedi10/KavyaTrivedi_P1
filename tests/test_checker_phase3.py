@@ -3,8 +3,6 @@ from __future__ import annotations
 import json
 import uuid
 
-import pytest
-
 from harness.invariants import (
     check_a1_allocation_plans,
     check_m1_payment_witness,

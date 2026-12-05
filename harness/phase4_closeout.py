@@ -10,13 +10,12 @@ from pathlib import Path
 import random
 import subprocess
 import sys
-import time
 import uuid
 
 import httpx
 import psycopg
 
-from harness.chaos import supervisor, wait_health
+from harness.chaos import supervisor
 
 
 ROOT = Path(__file__).parents[1]

@@ -56,13 +56,13 @@ async def test_release_vs_sweeper_fair_barrier_2000_rounds(db_connection) -> Non
                 await barrier.wait()
                 if index % 2:
                     await asyncio.sleep(0.001)
-                return await client.delete(f"{REPLICAS[index % 2]}/reservations/{reservation_id}")
+                return await client.delete(f"{REPLICAS[index % 2]}/reservations/{reservation_id}", headers={"Idempotency-Key": f"race-release-{index}"})
 
             async def sweep():
                 await barrier.wait()
                 if index % 2 == 0:
                     await asyncio.sleep(0.001)
-                return await client.post(f"{REPLICAS[(index + 1) % 2]}/internal/sweep-once")
+                return await client.post(f"{REPLICAS[(index + 1) % 2]}/internal/sweep-once", headers={"Idempotency-Key": f"race-sweep-{index}"})
 
             await asyncio.gather(release(), sweep())
             state = db_connection.execute("SELECT state FROM reservations WHERE id = %s", (reservation_id,)).fetchone()[0]
@@ -109,7 +109,7 @@ async def test_confirm_vs_sweeper_fair_barrier_2000_rounds(db_connection) -> Non
             async def sweep():
                 await barrier.wait()
                 await asyncio.sleep(0.05)
-                return await client.post(f"{REPLICAS[(index + 1) % 2]}/internal/sweep-once")
+                return await client.post(f"{REPLICAS[(index + 1) % 2]}/internal/sweep-once", headers={"Idempotency-Key": f"race-sweep-{index}"})
 
             checkout_response, _ = await asyncio.gather(checkout(), sweep())
             state = db_connection.execute("SELECT state FROM reservations WHERE id = %s", (reservation_id,)).fetchone()[0]

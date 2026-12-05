@@ -28,11 +28,11 @@ start() {
     fi
     rm -f "$(pid_file "$port")"
     if [[ "$port" == 8003 ]]; then
-      PAYMENT_DATABASE_URL="${PROVIDER_DATABASE_URL:-${PAYMENT_DATABASE_URL:-}}" PAYMENT_SCHEMA_READY="${PAYMENT_SCHEMA_READY:-0}" "$PYTHON_BIN" -m uvicorn harness.mock_payment.server:app \
+      TEST_MODE="${TEST_MODE:-1}" PAYMENT_DATABASE_URL="${PROVIDER_DATABASE_URL:-${PAYMENT_DATABASE_URL:-}}" PAYMENT_SCHEMA_READY="${PAYMENT_SCHEMA_READY:-0}" "$PYTHON_BIN" -m uvicorn harness.mock_payment.server:app \
         --host 127.0.0.1 --port "$port" --log-level info \
         >"$LOG_DIR/payment-$port.log" 2>&1 &
     else
-      DATABASE_URL="${APP_DATABASE_URL:-${DATABASE_URL:-}}" REPLICA_ID="replica-$port" "$PYTHON_BIN" -m uvicorn app.main:app \
+      TEST_MODE="${TEST_MODE:-1}" DATABASE_URL="${APP_DATABASE_URL:-${DATABASE_URL:-}}" REPLICA_ID="replica-$port" "$PYTHON_BIN" -m uvicorn app.main:app \
         --host 127.0.0.1 --port "$port" --log-level info \
         >"$LOG_DIR/replica-$port.log" 2>&1 &
     fi

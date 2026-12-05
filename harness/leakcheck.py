@@ -41,7 +41,7 @@ async def run(duration: int, seed: int) -> None:
                     requests += 1
                     if response.status_code == 201 and randomizer.random() < 0.35:
                         rid = response.json()["reservation_id"]
-                        await client.delete(f"http://127.0.0.1:{8001 + index}/reservations/{rid}")
+                        await client.delete(f"http://127.0.0.1:{8001 + index}/reservations/{rid}", headers={"Idempotency-Key": f"leak-release-{seed}-{requests}"})
                 except httpx.HTTPError:
                     pass
                 if requests and requests % 10 == 0:

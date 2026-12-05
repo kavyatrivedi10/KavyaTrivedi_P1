@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import os
 import uuid
 
 import pytest
@@ -26,6 +25,7 @@ async def _reserve(payload: ReservationRequest):
 
 
 def test_skip_ledger_write_is_killed_by_i3(db_connection, monkeypatch) -> None:
+    monkeypatch.setenv("TEST_MODE", "1")
     monkeypatch.setenv("MUTANTS", "SKIP_LEDGER_WRITE")
     import asyncio as _asyncio
 
@@ -36,6 +36,7 @@ def test_skip_ledger_write_is_killed_by_i3(db_connection, monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_skip_safety_predicate_is_killed_by_race(db_connection, monkeypatch) -> None:
+    monkeypatch.setenv("TEST_MODE", "1")
     monkeypatch.setenv("MUTANTS", "SKIP_SAFETY_PREDICATE")
     monkeypatch.setenv("RESERVE_TEST_DELAY_SECONDS", "0.1")
     db_connection.execute(
@@ -60,6 +61,7 @@ async def test_skip_safety_predicate_is_killed_by_race(db_connection, monkeypatc
 
 @pytest.mark.asyncio
 async def test_non_atomic_reserve_is_killed_by_last_unit_race(db_connection, monkeypatch) -> None:
+    monkeypatch.setenv("TEST_MODE", "1")
     monkeypatch.setenv("MUTANTS", "NON_ATOMIC_RESERVE")
     db_connection.execute(
         "UPDATE stock SET initial = 1, available = 1, reserved = 0, sold = 0, safety = 0 "
@@ -76,6 +78,7 @@ async def test_non_atomic_reserve_is_killed_by_last_unit_race(db_connection, mon
 
 @pytest.mark.asyncio
 async def test_app_clock_expiry_is_killed_by_clock_offset(db_connection, monkeypatch) -> None:
+    monkeypatch.setenv("TEST_MODE", "1")
     reservation_id = str(uuid.uuid4())
     db_connection.execute(
         "INSERT INTO reservations (id, cart_id, state, expires_at, plan_json) "
@@ -105,6 +108,7 @@ async def test_app_clock_expiry_is_killed_by_clock_offset(db_connection, monkeyp
 def test_sweeper_no_cas_mutant_changes_the_update_predicate(monkeypatch) -> None:
     source = inspect.getsource(sweeper._expire_ids)
     assert "AND state = 'HELD'" in source
+    monkeypatch.setenv("TEST_MODE", "1")
     monkeypatch.setenv("MUTANTS", "SWEEPER_NO_CAS")
     assert 'mutant("SWEEPER_NO_CAS")' in source
     assert 'mutant("SWEEPER_SPLIT_TXN")' in source
@@ -112,6 +116,7 @@ def test_sweeper_no_cas_mutant_changes_the_update_predicate(monkeypatch) -> None
 
 @pytest.mark.asyncio
 async def test_unsorted_lock_order_is_killed_by_lock_timeout(db_connection, monkeypatch) -> None:
+    monkeypatch.setenv("TEST_MODE", "1")
     monkeypatch.setenv("MUTANTS", "UNSORTED_LOCK_ORDER")
     monkeypatch.setenv("DB_LOCK_TIMEOUT_MS", "100")
     db_connection.execute(
@@ -122,6 +127,7 @@ async def test_unsorted_lock_order_is_killed_by_lock_timeout(db_connection, monk
         "INSERT INTO stock (sku, node, initial, available, reserved, sold, safety) VALUES "
         "('sku-4', 'node-a', 1, 1, 0, 0, 0)"
     )
+
     async def reserve_in_order(*skus: str):
         try:
             return await _reserve(_payload(*skus))

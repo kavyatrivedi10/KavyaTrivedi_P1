@@ -41,6 +41,7 @@ def supervisor(action: str, name: str, *extra: str, check: bool = True) -> str:
 
 def app_env() -> tuple[str, ...]:
     return (
+        "--env", "TEST_MODE=1",
         "--env", "SAGA_LEASE_SECONDS=2",
         "--env", "RECOVERY_INTERVAL_MS=100",
         "--env", "RECONCILE_INTERVAL_MS=100",
@@ -123,7 +124,7 @@ def run_failpoint(name: str, seed_value: int, mutation: str | None = None) -> di
             "during_recovery_resume": "always_approved",
         }.get(name, "normal")
         with httpx.Client(timeout=5) as client:
-            response = client.post("http://127.0.0.1:8003/admin/mode", json={"mode": payment_mode})
+            response = client.post("http://127.0.0.1:8003/admin/mode", json={"mode": payment_mode}, headers={"Idempotency-Key": f"chaos-mode-{name}"})
             response.raise_for_status()
         drive_checkout(name)
         if name == "during_recovery_resume":

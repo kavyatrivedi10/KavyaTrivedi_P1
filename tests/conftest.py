@@ -13,12 +13,12 @@ def db_connection():
     try:
         import psycopg
     except ImportError:
-        pytest.skip("psycopg is not installed")
+        pytest.fail("psycopg is required when DATABASE_URL is set")
 
     try:
         connection = psycopg.connect(dsn, autocommit=True)
     except psycopg.OperationalError as exc:
-        pytest.skip(f"PostgreSQL unavailable: {exc}")
+        pytest.fail(f"PostgreSQL unavailable while DATABASE_URL is set: {exc}")
 
     migrations_dir = Path(__file__).parents[1] / "app" / "migrations"
     for migration in sorted(migrations_dir.glob("*.sql")):

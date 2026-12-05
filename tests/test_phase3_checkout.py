@@ -178,7 +178,7 @@ async def test_unknown_keeps_confirming_past_original_ttl(db_connection) -> None
         "WHERE sku = 'sku-1' AND node = 'node-a'"
     )
     async with httpx.AsyncClient(timeout=10) as client:
-        await client.post(f"{PAYMENT}/admin/mode", json={"mode": "always_unknown"})
+        await client.post(f"{PAYMENT}/admin/mode", json={"mode": "always_unknown"}, headers={"Idempotency-Key": "phase3-unknown-mode"})
         try:
             reservation = await client.post(
                 f"{REPLICAS[0]}/reservations",
@@ -201,4 +201,4 @@ async def test_unknown_keeps_confirming_past_original_ttl(db_connection) -> None
             )
             assert replay.status_code == 202
         finally:
-            await client.post(f"{PAYMENT}/admin/mode", json={"mode": "normal"})
+            await client.post(f"{PAYMENT}/admin/mode", json={"mode": "normal"}, headers={"Idempotency-Key": "phase3-normal-mode"})

@@ -38,7 +38,7 @@ def run_mode(
         supervisor("start", "app2", *app_env(), "--env", "MAX_UNKNOWN_SECONDS=2", *mutant_args)
         wait_health()
         with httpx.Client(timeout=5) as client:
-            response = client.post("http://127.0.0.1:8003/admin/mode", json={"mode": mode})
+            response = client.post("http://127.0.0.1:8003/admin/mode", json={"mode": mode}, headers={"Idempotency-Key": f"adversarial-mode-{mode}"})
             response.raise_for_status()
         load_args = [
             sys.executable,

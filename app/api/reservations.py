@@ -11,13 +11,13 @@ import socket
 from typing import Any
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Header, HTTPException, Path
+from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
-from app.domain.allocator import CartLine, Node, Plan, StockSnapshot, plan
+from app.domain.allocator import CartLine, Node, StockSnapshot, plan
 from app.infra.db import transaction
 from app.infra.failpoints import fp
 from app.infra.mutants import mutant
@@ -499,7 +499,12 @@ async def get_reservation(reservation_id: UUID):
 
 
 @router.delete("/reservations/{reservation_id}")
-async def release_reservation(reservation_id: UUID):
+async def release_reservation(
+    reservation_id: UUID,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    if not idempotency_key:
+        raise HTTPException(status_code=400, detail="Idempotency-Key is required")
     async with transaction() as connection:
         async with connection.cursor() as cursor:
             state_predicate = "" if mutant("DELETE_NO_STATE_CAS") else " AND state = 'HELD'"

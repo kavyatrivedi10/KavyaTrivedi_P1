@@ -96,7 +96,7 @@ def h1(iterations: int) -> dict[str, int]:
     supervisor("start", "payment")
     wait_health((8003,))
     with httpx.Client(timeout=5) as client:
-        client.post(f"{PAYMENT}/admin/mode", json={"mode": "always_approved"}).raise_for_status()
+        client.post(f"{PAYMENT}/admin/mode", json={"mode": "always_approved"}, headers={"Idempotency-Key": "h1-mode"}).raise_for_status()
     converged = 0
     crash_exit_137 = 0
     for index in range(iterations):
@@ -162,7 +162,7 @@ def h4(seed_value: int) -> dict[str, object]:
     seed(seed_value)
     start_apps("--env", "FAILPOINT=after_payment")
     with httpx.Client(timeout=10) as client:
-        client.post(f"{PAYMENT}/admin/mode", json={"mode": "always_approved"}).raise_for_status()
+        client.post(f"{PAYMENT}/admin/mode", json={"mode": "always_approved"}, headers={"Idempotency-Key": "h4-mode"}).raise_for_status()
         reservation = client.post(
             "http://127.0.0.1:8001/reservations",
             json={"cart_id": f"h4-{seed_value}", "lines": [{"sku": "SKU001", "qty": 1}]},
@@ -195,7 +195,7 @@ def h7(seed_value: int) -> dict[str, object]:
     seed(seed_value)
     start_apps()
     with httpx.Client(timeout=5) as client:
-        client.post(f"{PAYMENT}/admin/mode", json={"mode": "always_unknown"}).raise_for_status()
+        client.post(f"{PAYMENT}/admin/mode", json={"mode": "always_unknown"}, headers={"Idempotency-Key": "h7-mode"}).raise_for_status()
         reservation = client.post(
             "http://127.0.0.1:8001/reservations",
             json={"cart_id": f"h7-{seed_value}", "lines": [{"sku": "SKU001", "qty": 1}]},

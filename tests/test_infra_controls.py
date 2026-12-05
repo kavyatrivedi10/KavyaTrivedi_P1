@@ -16,6 +16,7 @@ def test_mutants_are_disabled_by_default(monkeypatch) -> None:
 
 
 def test_mutants_are_explicit_and_comma_separated(monkeypatch) -> None:
+    monkeypatch.setenv("TEST_MODE", "1")
     monkeypatch.setenv("MUTANTS", "BREAK_LEDGER, OTHER")
 
     assert mutant("BREAK_LEDGER") is True

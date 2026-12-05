@@ -1,9 +1,9 @@
 import pytest
 
 psycopg = pytest.importorskip("psycopg")
-from psycopg.errors import CheckViolation, RaiseException
+from psycopg.errors import CheckViolation, RaiseException  # noqa: E402
 
-from harness.invariants import run_checks
+from harness.invariants import run_checks  # noqa: E402
 
 
 def test_identity_check_constraint_rejects_update(db_connection) -> None:

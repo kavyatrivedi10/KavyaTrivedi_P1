@@ -8,7 +8,7 @@ import hashlib
 import os
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from psycopg_pool import ConnectionPool
@@ -138,7 +138,14 @@ async def healthz() -> dict[str, str]:
 
 
 @app.post("/admin/mode")
-async def set_mode(request: ModeRequest) -> dict[str, str]:
+async def set_mode(
+    request: ModeRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> dict[str, str]:
+    if os.getenv("TEST_MODE", "0") != "1":
+        raise HTTPException(status_code=404, detail="not found")
+    if not idempotency_key:
+        raise HTTPException(status_code=400, detail="Idempotency-Key is required")
     global mode
     allowed = {"normal", "always_approved", "always_declined", "always_unknown", "charge_then_timeout", "late_answer", "flapping", "lost_reply"}
     if request.mode not in allowed:

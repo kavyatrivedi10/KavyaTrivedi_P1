@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -17,7 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from psycopg.types.json import Jsonb
 
-from app.domain.saga import SagaResult, payment_ref
+from app.domain.saga import payment_ref
 from app.infra.db import transaction
 from app.infra.failpoints import fp
 from app.infra.payment import charge
@@ -245,7 +244,7 @@ async def _mark_paid(saga_id: UUID, order_id: UUID, detail: dict[str, Any], epoc
             await cursor.execute(
                 "UPDATE sagas SET step = 'PAID', updated_at = now(), lease_until = now() + (%s * interval '1 second') "
                 "WHERE id = %s" + _epoch_clause(epoch) + " AND step = 'PAYMENT_PENDING' RETURNING id",
-                ( _lease_seconds(), saga_id) if mutant("NO_EPOCH_CHECK") else (_lease_seconds(), saga_id, epoch),
+                (_lease_seconds(), saga_id) if mutant("NO_EPOCH_CHECK") else (_lease_seconds(), saga_id, epoch),
             )
             if await cursor.fetchone() is None:
                 raise LostOwnership
@@ -554,7 +553,7 @@ async def checkout(
 ):
     if not idempotency_key:
         raise HTTPException(status_code=400, detail="Idempotency-Key is required")
-    test_delay = x_test_checkout_delay if os.getenv("ENABLE_TEST_ENDPOINTS") == "1" else 0
+    test_delay = x_test_checkout_delay if os.getenv("TEST_MODE") == "1" else 0
     try:
         response = await _run_idempotent_checkout(payload, idempotency_key, test_delay or 0)
     except LostOwnership:

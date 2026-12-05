@@ -7,7 +7,6 @@ import asyncio
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import time
 
@@ -78,7 +77,7 @@ def run(
         supervisor("start", "app1", *app1_env)
         wait_health()
         with httpx.Client(timeout=5) as client:
-            payment_response = client.post("http://127.0.0.1:8003/admin/mode", json={"mode": payment_mode})
+            payment_response = client.post("http://127.0.0.1:8003/admin/mode", json={"mode": payment_mode}, headers={"Idempotency-Key": f"zombie-mode-{seed_value}"})
             payment_response.raise_for_status()
         checkout_result = ""
         checkout_key = ""
