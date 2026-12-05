@@ -1,0 +1,85 @@
+"""Run the provider fault modes through the real checkout HTTP path."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+import httpx
+
+from harness.chaos import app_env, command, seed, supervisor, wait_health
+
+
+ROOT = Path(__file__).parents[1]
+MODES = ("normal", "charge_then_timeout", "late_answer", "flapping", "lost_reply")
+
+
+def run_mode(mode: str, seed_value: int, requests: int, concurrency: int, mutation: str | None = None) -> dict[str, object]:
+    for process in ("app1", "app2", "payment"):
+        supervisor("stop", process, check=False)
+    seed(seed_value)
+    try:
+        supervisor("start", "payment")
+        mutant_args = (("--env", f"MUTANTS={mutation}") if mutation else ())
+        supervisor("start", "app1", *app_env(), "--env", "MAX_UNKNOWN_SECONDS=2", *mutant_args)
+        supervisor("start", "app2", *app_env(), "--env", "MAX_UNKNOWN_SECONDS=2", *mutant_args)
+        wait_health()
+        with httpx.Client(timeout=5) as client:
+            response = client.post("http://127.0.0.1:8003/admin/mode", json={"mode": mode})
+            response.raise_for_status()
+        load = command(
+            [
+                sys.executable,
+                "-m",
+                "harness.load",
+                "--seed",
+                str(seed_value),
+                "--requests",
+                str(requests),
+                "--concurrency",
+                str(concurrency),
+                "--replicas",
+                "8001,8002",
+                "--mode",
+                "checkout",
+                "--output",
+                f"logs/payment-{mode}-{seed_value}.jsonl",
+            ],
+            check=True,
+        )
+        settle_seconds = int(os.getenv("ADVERSARIAL_SETTLE_SECONDS", "15"))
+        time.sleep(settle_seconds)
+        checker = command([sys.executable, "-m", "harness.invariants"], check=False)
+        return {
+            "mode": mode,
+            "seed": seed_value,
+            "requests": requests,
+            "settle_seconds": settle_seconds,
+            "load": json.loads(load.stdout.splitlines()[-1]),
+            "checker_exit": checker.returncode,
+            "checker_output": checker.stdout,
+        }
+    finally:
+        for process in ("app1", "app2", "payment"):
+            supervisor("stop", process, check=False)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--requests", type=int, default=1000)
+    parser.add_argument("--concurrency", type=int, default=100)
+    parser.add_argument("--seed", type=int, default=7600)
+    args = parser.parse_args()
+    results = [run_mode(mode, args.seed + index, args.requests, args.concurrency) for index, mode in enumerate(MODES)]
+    for result in results:
+        print(json.dumps(result, sort_keys=True))
+    return 0 if all(result["checker_exit"] == 0 for result in results) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

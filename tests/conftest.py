@@ -42,7 +42,7 @@ def db_connection():
     if payment_dsn:
         try:
             payment_connection = psycopg.connect(payment_dsn, autocommit=True)
-            payment_connection.execute("TRUNCATE payment_charges")
+            payment_connection.execute("TRUNCATE payment_charges, payment_cancellations")
         except psycopg.OperationalError:
             payment_connection = None
     try:
@@ -53,6 +53,6 @@ def db_connection():
             "reservation_lines, reservations, stock, nodes RESTART IDENTITY CASCADE"
         )
         if payment_connection is not None:
-            payment_connection.execute("TRUNCATE payment_charges")
+            payment_connection.execute("TRUNCATE payment_charges, payment_cancellations")
             payment_connection.close()
         connection.close()

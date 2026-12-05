@@ -367,6 +367,13 @@ def check_m1_payment_witness(connection: Connection) -> CheckResult:
         with payment.cursor() as cursor:
             cursor.execute("SELECT ref, charged FROM payment_charges WHERE charged")
             charged_refs = {row[0] for row in cursor.fetchall()}
+            cursor.execute("SELECT ref, status FROM payment_cancellations")
+            cancellations = {row[0]: row[1] for row in cursor.fetchall()}
+            cursor.execute(
+                "SELECT c.ref FROM payment_cancellations c JOIN payment_charges p ON p.ref = c.ref "
+                "WHERE c.status = 'CANCELLED' AND p.created_at > c.created_at"
+            )
+            late_charges_after_cancel = cursor.fetchall()
         with psycopg.connect(DATABASE_URL) as inventory:
             with inventory.cursor() as cursor:
                 if charged_refs:
@@ -377,6 +384,12 @@ def check_m1_payment_witness(connection: Connection) -> CheckResult:
                         (list(charged_refs),),
                     )
                     failures.extend(cursor.fetchall())
+                cursor.execute(
+                    "SELECT o.id, o.payment_ref FROM orders o "
+                    "WHERE o.state = 'FAILED' AND o.payment_ref = ANY(%s)",
+                    (list(charged_refs),),
+                )
+                failures.extend(cursor.fetchall())
                 cursor.execute(
                     "SELECT o.id, o.payment_ref FROM orders o "
                     "WHERE o.state IN ('PAID','ALLOCATED','CONFIRMED') "
@@ -391,6 +404,16 @@ def check_m1_payment_witness(connection: Connection) -> CheckResult:
                         (list(charged_refs),),
                     )
                     failures.extend(cursor.fetchall())
+        failures.extend(late_charges_after_cancel)
+        cancelled_refs = [ref for ref, state in cancellations.items() if state == "CANCELLED"]
+        with psycopg.connect(DATABASE_URL) as inventory:
+            with inventory.cursor() as cursor:
+                cursor.execute(
+                    "SELECT o.id, o.payment_ref FROM orders o "
+                    "WHERE o.state = 'FAILED' AND o.payment_ref <> ALL(%s)",
+                    (cancelled_refs,),
+                )
+                failures.extend(cursor.fetchall())
     finally:
         payment.close()
     return CheckResult("M1 payment witness", not failures, _details(failures))
@@ -468,6 +491,19 @@ def check_o2_saga_quiescence(connection: Connection) -> CheckResult:
     return CheckResult("O2 saga quiescence", not rows, _details(rows))
 
 
+def check_o3_recovery_takeover_uniqueness(connection: Connection) -> CheckResult:
+    """At most one worker may take a saga from a given expired epoch."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT saga_id, detail->>'old_epoch', COUNT(*) "
+            "FROM saga_events WHERE step = 'TAKEN_OVER' "
+            "GROUP BY saga_id, detail->>'old_epoch' HAVING COUNT(*) > 1 "
+            "ORDER BY saga_id"
+        )
+        rows = cursor.fetchall()
+    return CheckResult("O3 recovery takeover uniqueness", not rows, _details(rows))
+
+
 def check_a1_allocation_plans(connection: Connection) -> CheckResult:
     failures: list[tuple[Any, ...]] = []
     with connection.cursor() as cursor:
@@ -523,6 +559,7 @@ def run_all_checks(connection: Connection, event_log: str | None = None) -> list
         check_m3_deterministic_payment_ref(connection),
         check_o1_order_stock(connection),
         check_o2_saga_quiescence(connection),
+        check_o3_recovery_takeover_uniqueness(connection),
         check_a1_allocation_plans(connection),
     ]
 

@@ -34,6 +34,10 @@ def _reserve(client: httpx.Client, index: int = 0) -> dict:
 
 
 def test_checkout_happy_path_timeline_and_explanation(db_connection) -> None:
+    db_connection.execute(
+        "UPDATE stock SET initial = 100, available = 100, reserved = 0, sold = 0 "
+        "WHERE sku = 'sku-1' AND node = 'node-a'"
+    )
     with httpx.Client(timeout=10) as client:
         for index in range(20):
             reservation = _reserve(client, index)
@@ -174,26 +178,27 @@ async def test_unknown_keeps_confirming_past_original_ttl(db_connection) -> None
         "WHERE sku = 'sku-1' AND node = 'node-a'"
     )
     async with httpx.AsyncClient(timeout=10) as client:
-        for index in range(50):
+        await client.post(f"{PAYMENT}/admin/mode", json={"mode": "always_unknown"})
+        try:
             reservation = await client.post(
-                f"{REPLICAS[index % 2]}/reservations",
-                json={"cart_id": f"phase3-unknown-{index}", "lines": [{"sku": "sku-1", "qty": 1}]},
-                headers={"Idempotency-Key": f"phase3-unknown-res-{index}"},
+                f"{REPLICAS[0]}/reservations",
+                json={"cart_id": "phase3-unknown", "lines": [{"sku": "sku-1", "qty": 1}]},
+                headers={"Idempotency-Key": "phase3-unknown-res"},
             )
             assert reservation.status_code == 201
             response = await client.post(
-                f"{REPLICAS[(index + 1) % 2]}/checkout",
+                f"{REPLICAS[1]}/checkout",
                 json={"reservation_id": reservation.json()["reservation_id"], "payment_method": "card", "amount": "14.00"},
-                headers={"Idempotency-Key": f"phase3-unknown-check-{index}"},
+                headers={"Idempotency-Key": "phase3-unknown-check"},
             )
-            if response.status_code == 202:
-                state = db_connection.execute("SELECT state FROM reservations WHERE id = %s", (reservation.json()["reservation_id"],)).fetchone()[0]
-                assert state == "CONFIRMING"
-                replay = await client.post(
-                    f"{REPLICAS[0]}/checkout",
-                    json={"reservation_id": reservation.json()["reservation_id"], "payment_method": "card", "amount": "14.00"},
-                    headers={"Idempotency-Key": f"phase3-unknown-check-{index}"},
-                )
-                assert replay.status_code == 202
-                return
-        pytest.fail("deterministic provider sample did not produce PAYMENT_UNKNOWN")
+            assert response.status_code == 202
+            state = db_connection.execute("SELECT state FROM reservations WHERE id = %s", (reservation.json()["reservation_id"],)).fetchone()[0]
+            assert state == "CONFIRMING"
+            replay = await client.post(
+                f"{REPLICAS[0]}/checkout",
+                json={"reservation_id": reservation.json()["reservation_id"], "payment_method": "card", "amount": "14.00"},
+                headers={"Idempotency-Key": "phase3-unknown-check"},
+            )
+            assert replay.status_code == 202
+        finally:
+            await client.post(f"{PAYMENT}/admin/mode", json={"mode": "normal"})

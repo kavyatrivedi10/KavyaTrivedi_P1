@@ -1,0 +1,7 @@
+{
+  "faults": [
+    {"failpoint": "after_payment", "seed": 4701},
+    {"failpoint": "before_allocate", "seed": 4702},
+    {"failpoint": "before_confirm", "seed": 4703}
+  ]
+}
