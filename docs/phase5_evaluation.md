@@ -47,7 +47,7 @@ Docker-dependent rows are therefore deferred, never counted as passes.
 |---|---|
 | reduced evidence | the 20-scenario targeted mutation script was stopped by speed-mode instruction; targeted prior-phase evidence is cited instead |
 | reduced evidence | fresh clean-room mutation run observed 6/20 generic kills versus 7/20 in the main run; this is recorded, not normalized |
-| blocker until completed | package audit is the remaining final action |
+| reduced evidence | the original full acceptance bar called for a complete fresh targeted mutation run; speed mode explicitly stopped that run |
 | acceptable deployment gap | Docker/Compose/nginx and GitHub Actions were not runnable from this environment |
 | acceptable scope cut | real gateway, multi-region, Postgres failover, UI/auth, dashboard, and hot-SKU sharding remain out of scope |
 
