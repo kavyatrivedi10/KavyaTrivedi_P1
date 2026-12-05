@@ -1,0 +1,54 @@
+name: verification
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  native:
+    name: native
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: inventory
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d inventory"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e '.[test]'
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - run: |
+          export DATABASE_URL=postgresql://postgres:postgres@localhost:5432/inventory
+          export PAYMENT_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/inventory_payments
+          export PSQL_BIN=psql PGISREADY_BIN=pg_isready PYTHON_BIN=python
+          make verify
+
+  compose:
+    name: compose
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --build -d
+      - run: |
+          for i in $(seq 1 60); do
+            docker compose ps | grep -q healthy && break
+            sleep 2
+          done
+          test "$(docker compose ps --status running --services | wc -l)" -ge 5
+      - run: |
+          for i in $(seq 1 20); do curl --fail http://localhost:8080/healthz; done | tee /tmp/healthz
+          grep -q app1 /tmp/healthz
+          grep -q app2 /tmp/healthz
+      - run: docker compose exec -T app1 python -m harness.generator --seed 41 --sql /tmp/seed.sql --world /tmp/world.json
+      - run: docker compose exec -T app1 python -m harness.chaos_v2 --count 3
+      - if: always()
+        run: docker compose down -v

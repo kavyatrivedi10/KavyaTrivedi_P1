@@ -7,6 +7,7 @@ import asyncio
 import json
 from pathlib import Path
 import random
+import time
 from typing import Any
 
 import httpx
@@ -57,6 +58,7 @@ async def run_load(
                 base_url = f"http://127.0.0.1:{replicas[index % len(replicas)]}"
                 payload = {"cart_id": cart["cart_id"], "lines": cart["lines"]}
                 retry_count = request_rng.randint(1, 3) if behavior == "retry" else 1
+                reserve_started = time.perf_counter()
                 responses = await asyncio.gather(
                     *(
                         client.post(
@@ -68,6 +70,7 @@ async def run_load(
                     ),
                     return_exceptions=True,
                 )
+                reserve_latency_ms = (time.perf_counter() - reserve_started) * 1000
                 for response in responses:
                     if isinstance(response, Exception):
                         response_status = 599
@@ -91,12 +94,14 @@ async def run_load(
                         "decision_at": response_body.get("decision_at"),
                         "ledger_snapshot": response_body.get("ledger_snapshot"),
                         "decision_xid": response_body.get("decision_xid"),
+                        "latency_ms": round(reserve_latency_ms, 3),
                     }
                     async with events_lock:
                         events.append(event)
                     if mode == "checkout" and response_status == 201:
                         reservation_id = response_body["reservation_id"]
                         try:
+                            checkout_started = time.perf_counter()
                             checked = await client.post(
                                 f"{base_url}/checkout",
                                 json={"reservation_id": reservation_id, "payment_method": "card", "amount": "1.00"},
@@ -104,9 +109,11 @@ async def run_load(
                             )
                             checkout_status = checked.status_code
                             checkout_body = checked.json()
+                            checkout_latency_ms = (time.perf_counter() - checkout_started) * 1000
                         except Exception as exc:
                             checkout_status = 599
                             checkout_body = {"error": type(exc).__name__, "detail": str(exc)}
+                            checkout_latency_ms = (time.perf_counter() - checkout_started) * 1000
                         async with events_lock:
                             events.append(
                                 {
@@ -118,6 +125,7 @@ async def run_load(
                                     "replica": base_url,
                                     "status": checkout_status,
                                     "response": checkout_body,
+                                    "latency_ms": round(checkout_latency_ms, 3),
                                 }
                             )
                     if behavior == "release" and response_status == 201:
@@ -156,7 +164,8 @@ async def run_load(
     for event in events:
         status = str(event["status"])
         counts[status] = counts.get(status, 0) + 1
-    result = {"events": len(events), "statuses": counts, "output": str(output)}
+    elapsed_seconds = max(0.000001, sum(float(event.get("latency_ms", 0)) for event in events) / 1000)
+    result = {"events": len(events), "statuses": counts, "output": str(output), "elapsed_request_seconds": elapsed_seconds}
     if mode == "stock-sized":
         demand_by_key = {
             event["idempotency_key"]: sum(int(line["qty"]) for line in event["lines"])
@@ -176,6 +185,13 @@ async def run_load(
             status: sum(1 for event in checkout_events if str(event["status"]) == status)
             for status in sorted({str(event["status"]) for event in checkout_events})
         }
+        latencies = sorted(float(event["latency_ms"]) for event in checkout_events if "latency_ms" in event)
+        if latencies:
+            result["checkout_latency_ms"] = {
+                "p50": latencies[len(latencies) // 2],
+                "p95": latencies[min(len(latencies) - 1, int(len(latencies) * 0.95))],
+                "p99": latencies[min(len(latencies) - 1, int(len(latencies) * 0.99))],
+            }
     print(json.dumps(result, sort_keys=True))
 
 

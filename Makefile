@@ -1,4 +1,4 @@
-.PHONY: up down seed test check chaos zombie leakcheck adversarial closeout-races load bench verify verify-long
+.PHONY: up down seed test check chaos mutate zombie leakcheck adversarial closeout-races load bench demo verify verify-long
 
 PYTHON ?= python3
 
@@ -21,7 +21,10 @@ check:
 	$(PYTHON) -m pytest
 
 chaos:
-	$(PYTHON) -m harness.chaos --matrix
+	$(PYTHON) -m harness.chaos_v2 --count "$${CHAOS_SEEDS:-50}"
+
+mutate:
+	$(PYTHON) -m harness.mutation_suite
 
 zombie:
 	$(PYTHON) -m harness.zombie
@@ -40,6 +43,9 @@ load:
 
 bench:
 	$(PYTHON) -m harness.alloc_bench --seed "$${SEED:-1}" --carts "$${CARTS:-2000}" --output docs/alloc_report.md
+
+demo:
+	./scripts/demo.sh
 
 verify:
 	VERIFY_DB_ONLY="$${VERIFY_DB_ONLY:-1}" ./scripts/verify_phase1.sh

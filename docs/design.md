@@ -214,6 +214,53 @@ lock already prevents a competing actor from changing the selected row before
 the update. Its hook and source-level test remain present; the split-transaction
 scenario is the end-to-end stale-selection test.
 
+## Phase 5 evidence and decisions
+
+The Phase 5 checker emits a machine-readable `CHECKER_JSON` line. Each check
+has a stable identifier, status (`PASS`, `FAIL`, `SKIPPED_NOT_QUIESCENT`, or
+`NOT_APPLICABLE`), offending count, samples, and duration. `J1` and `J2` are
+allowed to be `SKIPPED_NOT_QUIESCENT` on a clean database with no event log;
+this is an explicit absence-of-input status, not a silent pass. The checker
+teeth map in `docs/checker_teeth.md` names a breaking test for every check.
+
+Payment witness data is isolated in `inventory_payments`. The application role
+has no payment-table privileges, the provider role can append and read but not
+update or delete, and the checker role is read-only. `M4` compares the amount
+requested in the append-only provider attempt log and the settled charge with
+the order total. A payment failure is recorded as `FAILED` with code 123 in
+the adversarial harness: 123 is the harness's stable failure classification
+for a provider timeout/unknown path after compensation, not a PostgreSQL or
+HTTP status. The provider attempt, cancellation, order, and released stock
+rows are the evidence used to interpret that result.
+
+Chaos v2 scenario files are deterministic JSON: one seed, one fault event, a
+bounded request count, an explicit constraint that at most one replica is
+paused or down, and a result file containing checker output. The shrinker
+removes events or halves requests only when the reduced scenario still fails.
+The fault taxonomy and remaining cuts are in `docs/fault_taxonomy.md`.
+
+The fill-rate report is deliberately separate from safety: capacity and
+planner placement are quality metrics, while rejecting every cart can still
+preserve the stock invariants. Performance reports record p50/p95/p99 by
+operation and concurrency in `docs/perf.md`; they do not change correctness
+thresholds. The allocator benchmark remains a standard set-cover greedy
+baseline with the exact dynamic-programming comparison in `docs/alloc_report.md`.
+
+## Phase 5 architecture boundary
+
+```text
+seeded scenario JSON -> native load/fault runner -> two identical replicas
+                                      |                  |
+                                      +------ PostgreSQL-+
+                                      |                  |
+                              checker JSON       payment witness DB
+```
+
+The native verification path is executable without Docker. Compose/nginx CI is
+defined but remains a deployment verification boundary when Docker is absent;
+that is reported as deferred rather than represented as a native correctness
+result.
+
 ## Phase 3 and Phase 4 implementation boundary
 
 The native Phase 3 topology currently used for verification is:

@@ -103,7 +103,7 @@ async def _snapshot(connection, skus: list[str]):
         )
         rows = await cursor.fetchall()
     stocks = [
-        StockSnapshot(sku=row[0], node=row[1], available=row[2], safety=row[3])
+        StockSnapshot(sku=row[0], node=row[1], available=row[2], safety=0 if mutant("PLAN_IGNORES_SAFETY") else row[3])
         for row in rows
     ]
     nodes = [Node(node=row[1], x=float(row[4]), y=float(row[5])) for row in rows]
@@ -305,7 +305,7 @@ async def _claim_idempotency(key: str, request_hash: str):
                     (key,),
                 )
                 return "RETRY", None
-            if stored_hash == request_hash and status == "IN_PROGRESS":
+            if (mutant("IDEMPOTENCY_SKIP_HASH_CHECK") or stored_hash == request_hash) and status == "IN_PROGRESS":
                 await cursor.execute(
                     """
                     UPDATE idempotency
@@ -317,7 +317,7 @@ async def _claim_idempotency(key: str, request_hash: str):
                       AND updated_at = %s
                     RETURNING key
                     """,
-                    (owner_token, key, request_hash, IDEMPOTENCY_STALE_SECONDS, updated_at),
+                    (owner_token, key, stored_hash if mutant("IDEMPOTENCY_SKIP_HASH_CHECK") else request_hash, IDEMPOTENCY_STALE_SECONDS, updated_at),
                 )
                 if await cursor.fetchone():
                     return "OWNER", owner_token
@@ -352,6 +352,13 @@ async def _existing_reservation_response(key: str) -> StoredResponse | None:
             row = await cursor.fetchone()
             if row is None:
                 return None
+            if mutant("REPLAY_EXTENDS_HOLD"):
+                await cursor.execute(
+                    "UPDATE reservations SET expires_at = now() + (%s * interval '1 second') WHERE id = %s",
+                    (int(os.getenv("RESERVATION_TTL_SECONDS", "300")), row[0]),
+                )
+                await cursor.execute("SELECT expires_at FROM reservations WHERE id=%s", (row[0],))
+                row = (row[0], (await cursor.fetchone())[0], row[2])
             await cursor.execute(
                 "SELECT COALESCE(MAX(id), 0), COALESCE(MAX(ts), now()), pg_current_snapshot()::text, pg_current_xact_id() "
                 "FROM stock_ledger WHERE ref_id = %s",
@@ -491,8 +498,9 @@ async def get_reservation(reservation_id: UUID):
 async def release_reservation(reservation_id: UUID):
     async with transaction() as connection:
         async with connection.cursor() as cursor:
+            state_predicate = "" if mutant("DELETE_NO_STATE_CAS") else " AND state = 'HELD'"
             await cursor.execute(
-                "UPDATE reservations SET state = 'RELEASED' WHERE id = %s AND state = 'HELD' RETURNING id",
+                "UPDATE reservations SET state = 'RELEASED' WHERE id = %s" + state_predicate + " RETURNING id",
                 (reservation_id,),
             )
             won = await cursor.fetchone() is not None

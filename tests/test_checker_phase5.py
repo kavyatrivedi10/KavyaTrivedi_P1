@@ -1,7 +1,13 @@
 from decimal import Decimal
 from uuid import uuid4
 
-from harness.invariants import check_m4_payment_amount
+from harness.invariants import check_i8_safety_stock, check_m4_payment_amount
+
+
+def test_i8_fails_when_available_is_below_safety(db_connection) -> None:
+    db_connection.execute("UPDATE stock SET available = safety - 1 WHERE sku='sku-1' AND node='node-a'")
+    result = check_i8_safety_stock(db_connection)
+    assert result.passed is False
 
 
 def test_m4_rejects_witness_amount_corruption(db_connection) -> None:
