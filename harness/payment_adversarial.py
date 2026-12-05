@@ -77,7 +77,8 @@ def run_mode(
             rows = connection.execute(
                 "SELECT state, count(*) FROM orders GROUP BY state ORDER BY state"
             ).fetchall()
-        order_state_counts = {str(state): int(count) for state, count in rows}
+        order_state_counts = {state: 0 for state in ("CONFIRMED", "FAILED", "PAYMENT_UNKNOWN", "PAYMENT_DECLINED")}
+        order_state_counts.update({str(state): int(count) for state, count in rows})
         return {
             "mode": mode,
             "seed": seed_value,
