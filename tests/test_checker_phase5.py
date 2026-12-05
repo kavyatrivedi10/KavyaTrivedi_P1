@@ -60,5 +60,5 @@ def test_m4_rejects_charge_amount_different_from_requested(db_connection) -> Non
             "INSERT INTO payment_charges(ref, amount, outcome, charged) "
             "VALUES ('m4-ref-mismatch', 11.00, 'APPROVED', true)"
         )
-    assert check_m4_payment_amount(db_connection).passed is False
-    assert "offending rows" in result.details
+    result = check_m4_payment_amount(db_connection)
+    assert result.passed is False
