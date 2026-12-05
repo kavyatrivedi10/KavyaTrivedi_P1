@@ -11,6 +11,7 @@ import sys
 import time
 
 import httpx
+import psycopg
 
 from harness.chaos import app_env, command, seed, supervisor, wait_health
 
@@ -72,6 +73,11 @@ def run_mode(
         settle_seconds = int(os.getenv("ADVERSARIAL_SETTLE_SECONDS", "15"))
         time.sleep(settle_seconds)
         checker = command([sys.executable, "-m", "harness.invariants"], check=False)
+        with psycopg.connect(os.environ["DATABASE_URL"]) as connection:
+            rows = connection.execute(
+                "SELECT state, count(*) FROM orders GROUP BY state ORDER BY state"
+            ).fetchall()
+        order_state_counts = {str(state): int(count) for state, count in rows}
         return {
             "mode": mode,
             "seed": seed_value,
@@ -81,6 +87,7 @@ def run_mode(
             "load": json.loads(load.stdout.splitlines()[-1]),
             "checker_exit": checker.returncode,
             "checker_output": checker.stdout,
+            "order_state_counts": order_state_counts,
         }
     finally:
         for process in ("app1", "app2", "payment"):
